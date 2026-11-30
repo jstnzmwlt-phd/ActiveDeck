@@ -179,6 +179,7 @@ const sendFacultyLoginAlert = async (params: {
     const res = await fetch('/api/notify-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
       body: JSON.stringify({
         email: trimmed,
         institution,
@@ -1239,6 +1240,10 @@ function AppContent() {
         console.error('Failed to update presenter email and sync decks in presentation document:', err);
       }
     }
+
+    // Perform a clean navigation into the authenticated workspace so password managers (e.g., 1Password)
+    // finalize/clear their login-form submission watcher and never re-trigger "Save login?" while presenting.
+    window.location.reload();
   };
 
   useEffect(() => {

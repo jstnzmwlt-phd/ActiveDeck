@@ -5270,6 +5270,10 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
             <input
               type="text"
               placeholder="Post as presenter..."
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore="true"
               className="flex-1 min-w-0 px-3 py-1.5 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-osu-orange bg-white text-slate-800"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
