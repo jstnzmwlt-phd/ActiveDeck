@@ -645,6 +645,7 @@ export const Header: React.FC<HeaderProps> = ({ presentationId, showAttendance, 
             <p className="text-xs text-slate-400 mb-4">Please enter the administrator password to access the portal.</p>
             
             <form 
+              autoComplete="off"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (adminPassword === '@dm1N') {
@@ -671,6 +672,11 @@ export const Header: React.FC<HeaderProps> = ({ presentationId, showAttendance, 
                     placeholder="••••••••"
                     required
                     autoFocus
+                    autoComplete="off"
+                    data-1p-ignore
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     className="w-full h-10 rounded px-3 pr-10 text-sm text-white bg-slate-800 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-osu-orange"
                   />
                   <button

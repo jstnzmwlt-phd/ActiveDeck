@@ -90,7 +90,7 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ presentationId, currentE
           </div>
         )}
 
-        <form onSubmit={handleUnlock} className="space-y-4">
+        <form onSubmit={handleUnlock} autoComplete="off" className="space-y-4">
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
               Admin Email
@@ -101,6 +101,11 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ presentationId, currentE
               onChange={(e) => setEmail(e.target.value)}
               placeholder="justin.zumwalt@okstate.edu"
               required
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               className="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-orange-500 transition-colors"
             />
           </div>
@@ -117,6 +122,11 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ presentationId, currentE
                 placeholder="••••"
                 required
                 autoFocus
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore="true"
+                data-form-type="other"
                 className="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-orange-500 transition-colors"
               />
               <KeyRound className="w-4 h-4 text-slate-500 absolute right-3.5 top-3.5 pointer-events-none" />
