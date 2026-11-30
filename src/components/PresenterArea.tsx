@@ -324,10 +324,9 @@ export const PresenterArea: React.FC<PresenterAreaProps> = ({ presentation, logo
   const [activeTab, setActiveTab] = useState<'single' | 'dual' | 'manual'>('dual');
   const [secondaryColor, setSecondaryColor] = useState<string>('#ff3e00');
   const [isCapturing, setIsCapturing] = useState(false);
-  const isBridgeActivePresentation = isBridgeConnected && typeof currentSlide === 'number' && currentSlide > 0;
-  const isPresentationActive = isCapturing || isBridgeActivePresentation;
-
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const isBridgeActivePresentation = isBridgeConnected && typeof currentSlide === 'number' && currentSlide > 0;
+  const isPresentationActive = isCapturing && !!stream;
   const [error, setError] = useState<string | null>(null);
   const [isProjectorBlocked, setIsProjectorBlocked] = useState<boolean>(false);
   const [showProjectorSlideTip, setShowProjectorSlideTip] = useState<boolean>(true);
@@ -519,13 +518,7 @@ export const PresenterArea: React.FC<PresenterAreaProps> = ({ presentation, logo
       });
   }, [isProjectorMode, openProjectorWindow, presentation, onCreatePresentation]);
 
-  // Automatically activate presentation mode when the bridge sends a valid slide (> 0)
-  useEffect(() => {
-    if (isBridgeActivePresentation && !isCapturing) {
-      console.log(`ActiveDeck: Bridge active with slide ${currentSlide}. Automatically transitioning to presenter controls.`);
-      setIsCapturing(true);
-    }
-  }, [isBridgeActivePresentation, isCapturing, currentSlide]);
+  // Do not auto-activate presentation mode from bridge alone; require explicit screen sharing (`startCapture`).
 
   // When bridge status becomes offline, explicitly reset presentation state
   useEffect(() => {
@@ -1860,7 +1853,7 @@ export const PresenterArea: React.FC<PresenterAreaProps> = ({ presentation, logo
   const nextSlideFirestoreUrl = effectiveNextSlide !== null ? (slidePreviewsMap[effectiveNextSlide] || null) : null;
   const nextSlideImgUrl = (effectiveNextSlide === null)
     ? null
-    : (isBridgeConnected && (isPresentationActive || isBridgeActivePresentation) && nextSlide === effectiveNextSlide && nextSlideBase64)
+    : (isBridgeConnected && isPresentationActive && nextSlide === effectiveNextSlide && nextSlideBase64)
       ? nextSlideBase64
       : (isBridgeConnected && bridgeNextThumbnail)
         ? bridgeNextThumbnail
@@ -2236,7 +2229,7 @@ export const PresenterArea: React.FC<PresenterAreaProps> = ({ presentation, logo
 
   // Background 2-Stage Automatic Slide Preview Capture & Upload Effect (Pristine Bridge COM Slide Priority + Video Fallback)
   useEffect(() => {
-    if (!presentation?.id || (!isCapturing && !isBridgeConnected)) return;
+    if (!presentation?.id || !isPresentationActive) return;
 
     const activeSlideNum = currentSlide !== null ? currentSlide : (presentation?.currentSlide || 1);
     setIsUploadingPreview(true);
@@ -2619,7 +2612,7 @@ export const PresenterArea: React.FC<PresenterAreaProps> = ({ presentation, logo
 
     // Calculate background image source for zoom
     const bridgeSlideImgSrc = 
-      (isBridgeConnected && (isPresentationActive || isBridgeActivePresentation) && currentSlideBase64) 
+      (isBridgeConnected && isPresentationActive && currentSlideBase64) 
         ? currentSlideBase64 
         : null;
 

@@ -1198,6 +1198,8 @@ function AppContent() {
 
     sessionStorage.setItem('activePresenterEmail', trimmed);
     localStorage.setItem('activeDeckLastPresenterEmail', trimmed);
+    setFacultyPinInput('');
+    setFacultyPinConfirmInput('');
     setPresenterEmail(trimmed);
     setFacultyAuthStep('email');
     setCheckingEmailDomain(false);
@@ -1986,7 +1988,6 @@ function AppContent() {
                 </p>
               </div>
               <form 
-                autoComplete="off"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const formData = new FormData(e.currentTarget);
@@ -2000,15 +2001,11 @@ function AppContent() {
                   <input 
                     type="email" 
                     name="email"
+                    autoComplete="username"
                     required
                     disabled={checkingEmailDomain}
                     defaultValue={pendingPresenterEmail}
                     placeholder="e.g. name@institution.edu"
-                    autoComplete="off"
-                    data-1p-ignore
-                    data-lpignore="true"
-                    data-bwignore="true"
-                    data-form-type="other"
                     className="w-full h-12 rounded-xl px-4 text-sm text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
                   />
                 </div>
@@ -2074,23 +2071,30 @@ function AppContent() {
                 </p>
               </div>
 
-              <form onSubmit={handleVerifyFacultyPin} autoComplete="off" className="space-y-4 pt-2">
+              <form onSubmit={handleVerifyFacultyPin} className="space-y-4 pt-2">
+                <input
+                  type="email"
+                  name="username"
+                  autoComplete="username"
+                  value={pendingPresenterEmail}
+                  readOnly
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  className="sr-only"
+                />
                 <div className="space-y-1 text-left relative">
                   <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Security PIN</label>
                   <div className="relative">
                     <input 
                       type="password"
+                      name="password"
+                      autoComplete="current-password"
                       autoFocus
                       required
                       value={facultyPinInput}
                       onChange={(e) => setFacultyPinInput(e.target.value)}
                       placeholder="••••"
                       disabled={checkingEmailDomain}
-                      autoComplete="off"
-                      data-1p-ignore
-                      data-lpignore="true"
-                      data-bwignore="true"
-                      data-form-type="other"
                       className="w-full h-12 rounded-xl px-4 text-center font-mono text-xl tracking-[0.3em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
                     />
                     <KeyRound className="w-4 h-4 text-slate-600 absolute right-4 top-4 pointer-events-none" />
@@ -2180,22 +2184,29 @@ function AppContent() {
                 </p>
               </div>
 
-              <form onSubmit={handleCreateFacultyPin} autoComplete="off" className="space-y-4 pt-2">
+              <form onSubmit={handleCreateFacultyPin} className="space-y-4 pt-2">
+                <input
+                  type="email"
+                  name="username"
+                  autoComplete="username"
+                  value={pendingPresenterEmail}
+                  readOnly
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  className="sr-only"
+                />
                 <div className="space-y-1 text-left relative">
                   <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Create 4-Digit PIN</label>
                   <input 
                     type="password"
+                    name="new-password"
+                    autoComplete="new-password"
                     autoFocus
                     required
                     value={facultyPinInput}
                     onChange={(e) => setFacultyPinInput(e.target.value)}
                     placeholder="••••"
                     disabled={checkingEmailDomain}
-                    autoComplete="off"
-                    data-1p-ignore
-                    data-lpignore="true"
-                    data-bwignore="true"
-                    data-form-type="other"
                     className="w-full h-12 rounded-xl px-4 text-center font-mono text-xl tracking-[0.3em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
                   />
                 </div>
@@ -2204,16 +2215,13 @@ function AppContent() {
                   <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Confirm 4-Digit PIN</label>
                   <input 
                     type="password"
+                    name="confirm-password"
+                    autoComplete="new-password"
                     required
                     value={facultyPinConfirmInput}
                     onChange={(e) => setFacultyPinConfirmInput(e.target.value)}
                     placeholder="••••"
                     disabled={checkingEmailDomain}
-                    autoComplete="off"
-                    data-1p-ignore
-                    data-lpignore="true"
-                    data-bwignore="true"
-                    data-form-type="other"
                     className="w-full h-12 rounded-xl px-4 text-center font-mono text-xl tracking-[0.3em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
                   />
                 </div>
@@ -2665,6 +2673,10 @@ function AppContent() {
                             <input
                               type="text"
                               autoFocus
+                              autoComplete="off"
+                              data-1p-ignore
+                              data-lpignore="true"
+                              data-bwignore="true"
                               value={notesTitle}
                               onChange={(e) => setNotesTitle(e.target.value)}
                               onBlur={() => setIsEditingNotesTitle(false)}
@@ -3075,6 +3087,10 @@ function AppContent() {
                       <input
                         type="text"
                         autoFocus
+                        autoComplete="off"
+                        data-1p-ignore
+                        data-lpignore="true"
+                        data-bwignore="true"
                         value={notesTitle}
                         onChange={(e) => setNotesTitle(e.target.value)}
                         onBlur={() => setIsEditingNotesTitle(false)}

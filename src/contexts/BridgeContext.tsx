@@ -23,6 +23,8 @@ const BridgeContext = createContext<BridgeContextType | undefined>(undefined);
 
 export const BridgeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const wsRef = useRef<WebSocket | null>(null);
+  const lastPresentationNameRef = useRef<string | null>(null);
+  const lastExportVersionRef = useRef<number | null>(null);
   const [isBridgeConnected, setIsBridgeConnected] = useState(false);
   const [useWithoutBridge, setUseWithoutBridge] = useState(false);
   const [currentSlide, setCurrentSlide] = useState<number | null>(null);
@@ -34,6 +36,8 @@ export const BridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [slideThumbnails, setSlideThumbnails] = useState<Record<number, string>>({});
 
   const resetPresentationState = () => {
+    lastPresentationNameRef.current = null;
+    lastExportVersionRef.current = null;
     setCurrentSlide(null);
     setCurrentSlideBase64(null);
     setNextSlide(null);
@@ -97,21 +101,44 @@ export const BridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   formatted[num] = v;
                 }
               }
-              setSlideThumbnails((prev) => ({ ...prev, ...formatted }));
+              setSlideThumbnails(formatted);
             } else if (data && typeof data.current_slide === 'number') {
               console.log('ActiveDeck: Rich payload received (JSON):', data);
+              const incomingPresName = typeof data.presentation_name === 'string' ? data.presentation_name : null;
+              const presChanged = incomingPresName !== null && incomingPresName !== lastPresentationNameRef.current;
+              if (presChanged) {
+                console.log('ActiveDeck: Detected presentation switch:', lastPresentationNameRef.current, '->', incomingPresName);
+                lastPresentationNameRef.current = incomingPresName;
+                setSlideThumbnails({});
+                try {
+                  socket?.send(JSON.stringify({ action: 'get_thumbnails' }));
+                } catch (e) {}
+              }
+              const incomingExportVer = typeof data.export_version === 'number' ? data.export_version : null;
+              if (incomingExportVer !== null && incomingExportVer !== lastExportVersionRef.current) {
+                lastExportVersionRef.current = incomingExportVer;
+                if (!presChanged) {
+                  try {
+                    socket?.send(JSON.stringify({ action: 'get_thumbnails' }));
+                  } catch (e) {}
+                }
+              }
+
               setCurrentSlide(data.current_slide);
               const currentB64 = typeof data.current_slide_base64 === 'string' ? data.current_slide_base64 : null;
               setCurrentSlideBase64(currentB64);
-              if (currentB64) {
-                setSlideThumbnails((prev) => ({ ...prev, [data.current_slide]: currentB64 }));
-              }
               const nextSlideNum = typeof data.next_slide === 'number' && data.next_slide > 0 ? data.next_slide : null;
               setNextSlide(nextSlideNum);
               const nextB64 = typeof data.next_slide_base64 === 'string' ? data.next_slide_base64 : null;
               setNextSlideBase64(nextB64);
-              if (nextSlideNum && nextB64) {
-                setSlideThumbnails((prev) => ({ ...prev, [nextSlideNum]: nextB64 }));
+              if (currentB64 || (nextSlideNum && nextB64)) {
+                setSlideThumbnails((prev) => {
+                  const base = presChanged ? {} : prev;
+                  const nextMap = { ...base };
+                  if (currentB64) nextMap[data.current_slide] = currentB64;
+                  if (nextSlideNum && nextB64) nextMap[nextSlideNum] = nextB64;
+                  return nextMap;
+                });
               }
               setTotalSlides(typeof data.total_slides === 'number' ? data.total_slides : null);
               setNotes(typeof data.notes === 'string' ? data.notes.replace(/\r/g, '\n') : null);

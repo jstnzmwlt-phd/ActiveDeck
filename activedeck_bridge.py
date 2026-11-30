@@ -59,6 +59,16 @@ _notes_cache = {}
 _thumbnails_cache = {}
 _last_exported_presentation = ""
 _last_presentation_name = None
+_export_version = 0
+
+def clear_slides_dir():
+    os.makedirs(SLIDES_DIR, exist_ok=True)
+    for f in os.listdir(SLIDES_DIR):
+        if f.lower().endswith(('.jpg', '.jpeg')):
+            try:
+                os.remove(os.path.join(SLIDES_DIR, f))
+            except Exception:
+                pass
 
 # ---------------------------------------------------------
 # 1. MOVEMENT COMMANDS
@@ -317,7 +327,7 @@ def get_slide_notes(presentation, slide_index):
     return notes_text
 
 def get_ppt_state_windows():
-    global _cached_state, _cached_slide_index, _cached_total_slides, _notes_cache, _last_presentation_name
+    global _cached_state, _cached_slide_index, _cached_total_slides, _notes_cache, _thumbnails_cache, _last_presentation_name, _export_version
     with com_lock:
         pythoncom.CoInitialize()
         try:
@@ -332,16 +342,18 @@ def get_ppt_state_windows():
                     _cached_slide_index = None
                     _cached_total_slides = None
                     _notes_cache.clear()
+                    _thumbnails_cache.clear()
                     _last_presentation_name = pres_name
 
                 current_slide_index = view.CurrentShowPosition
                 total_slides = presentation.Slides.Count
 
-                # If slide index and total_slides haven't changed, and we have base64 cached, return cache instantly
+                # If slide index, total_slides, and export_version haven't changed, and we have base64 cached, return cache instantly
                 if (
                     _cached_state is not None 
                     and _cached_slide_index == current_slide_index 
                     and _cached_total_slides == total_slides
+                    and _cached_state.get("export_version") == _export_version
                     and _cached_state.get("current_slide_base64") is not None
                 ):
                     return _cached_state
@@ -388,6 +400,8 @@ def get_ppt_state_windows():
                                 pass
                                 
                 state = {
+                    "presentation_name": pres_name,
+                    "export_version": _export_version,
                     "current_slide": current_slide_index,
                     "current_slide_base64": current_slide_base64,
                     "next_slide": next_slide_index if next_slide_index > 0 else 0,
@@ -419,7 +433,7 @@ def get_ppt_state_silently():
 # 3. BACKGROUND SLIDE EXPORTER
 # ---------------------------------------------------------
 def background_slide_exporter():
-    global _last_exported_presentation, _cached_state, _cached_slide_index, _cached_total_slides, _notes_cache
+    global _last_exported_presentation, _cached_state, _cached_slide_index, _cached_total_slides, _notes_cache, _thumbnails_cache, _export_version
     
     while True:
         time.sleep(1)
@@ -438,7 +452,9 @@ def background_slide_exporter():
                                 _cached_slide_index = None
                                 _cached_total_slides = None
                                 _notes_cache.clear()
-                                os.makedirs(SLIDES_DIR, exist_ok=True)
+                                _thumbnails_cache.clear()
+                                clear_slides_dir()
+                                _export_version += 1
                                 
                                 count = pres.Slides.Count
                                 # Fast Slide 1 export first so faculty display shows slide immediately
@@ -455,12 +471,14 @@ def background_slide_exporter():
                                 except Exception:
                                     for i in range(1, count + 1):
                                         target_jpg = os.path.join(SLIDES_DIR, f"Slide{i}.JPG")
-                                        if not os.path.exists(target_jpg):
-                                            try:
-                                                pres.Slides(i).Export(target_jpg, "JPG", 1280, 720)
-                                            except Exception:
-                                                pass
+                                        try:
+                                            pres.Slides(i).Export(target_jpg, "JPG", 1280, 720)
+                                        except Exception:
+                                            pass
                                     _last_exported_presentation = pres_name
+                                
+                                _cached_state = None
+                                _export_version += 1
                         else:
                             _last_exported_presentation = ""
                             _cached_state = None
@@ -538,12 +556,7 @@ def serve_slide(filename):
     return jsonify({'error': 'Slide not found'}), 404
 
 def export_slides_now():
-    global _last_exported_presentation
-    if os.path.exists(SLIDES_DIR):
-        files = [f for f in os.listdir(SLIDES_DIR) if f.lower().endswith(('.jpg', '.jpeg'))]
-        if files:
-            return len(files)
-
+    global _last_exported_presentation, _cached_state, _thumbnails_cache, _export_version
     if current_os == "Windows":
         with com_lock:
             try:
@@ -556,8 +569,14 @@ def export_slides_now():
                         os.makedirs(SLIDES_DIR, exist_ok=True)
                         
                         files = [f for f in os.listdir(SLIDES_DIR) if f.lower().endswith(('.jpg', '.jpeg'))]
-                        if len(files) >= pres.Slides.Count:
+                        if pres_name == _last_exported_presentation and len(files) >= pres.Slides.Count:
                             return len(files)
+                        
+                        # Presentation changed or incomplete export: wipe stale thumbnails from any previous deck
+                        clear_slides_dir()
+                        _thumbnails_cache.clear()
+                        _cached_state = None
+                        _export_version += 1
                             
                         # Quick export Slide 1 first
                         if pres.Slides.Count > 0:
@@ -573,13 +592,14 @@ def export_slides_now():
                         except Exception:
                             for i in range(1, pres.Slides.Count + 1):
                                 target_jpg = os.path.join(SLIDES_DIR, f"Slide{i}.JPG")
-                                if not os.path.exists(target_jpg):
-                                    try:
-                                        pres.Slides(i).Export(target_jpg, "JPG", 1280, 720)
-                                    except Exception:
-                                        pass
+                                try:
+                                    pres.Slides(i).Export(target_jpg, "JPG", 1280, 720)
+                                except Exception:
+                                    pass
                             _last_exported_presentation = pres_name
-                            
+                        
+                        _cached_state = None
+                        _export_version += 1
                         files = [f for f in os.listdir(SLIDES_DIR) if f.lower().endswith(('.jpg', '.jpeg'))]
                         return len(files)
                 finally:
@@ -626,6 +646,7 @@ def send_all_thumbnails(ws):
 
 def handle_ws(ws):
     last_state = None
+    last_export_version = None
     while True:
         force_send = False
         try:
@@ -667,6 +688,10 @@ def handle_ws(ws):
             try:
                 ws.send(json.dumps(state))
                 last_state = state
+                ev = state.get("export_version")
+                if ev is not None and ev != last_export_version:
+                    last_export_version = ev
+                    send_all_thumbnails(ws)
             except Exception:
                 break
         elif not state and last_state is not None:
@@ -681,6 +706,7 @@ def handle_ws(ws):
                     "status": "idle"
                 }))
                 last_state = None
+                last_export_version = None
             except Exception:
                 break
 
