@@ -672,7 +672,7 @@ const PollCard: React.FC<PollCardProps> = ({ poll, user, isChatOnly, canModerate
             <div className="space-y-4 py-2">
               {(() => {
                 const allLetters = ['A', 'B', 'C', 'D', 'E'];
-                const activeOptions = (poll.options && poll.options.length > 0) ? poll.options : allLetters;
+                const activeOptions = (poll.options && poll.options.length > 0) ? poll.options : ['A', 'B', 'C', 'D'];
                 const toggleOption = (letter: string) => {
                   const isCurrentlyActive = activeOptions.includes(letter);
                   if (isCurrentlyActive && activeOptions.length <= 1) return;
@@ -3806,8 +3806,8 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
     try {
       await addDoc(collection(db, 'polls'), {
         presentationId: presentation.id,
-        options: ['A', 'B', 'C', 'D', 'E'],
-        votes: { 'A': 0, 'B': 0, 'C': 0, 'D': 0, 'E': 0 },
+        options: ['A', 'B', 'C', 'D'],
+        votes: { 'A': 0, 'B': 0, 'C': 0, 'D': 0 },
         voters: {},
         createdAt: serverTimestamp(),
         duration: pollDuration,
