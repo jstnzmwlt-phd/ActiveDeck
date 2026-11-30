@@ -483,6 +483,7 @@ interface PollCardProps {
   onDelete: (pollId: string) => void;
   onStart: (pollId: string, duration: number) => void;
   onAdjustDuration: (pollId: string, newDuration: number) => void;
+  onAdjustOptions: (pollId: string, newOptions: string[]) => void;
   onMarkCorrect: (pollId: string, option: string) => void;
   initialCollapsed?: boolean;
   isInitiallyNew?: boolean;
@@ -495,7 +496,7 @@ interface PollCardProps {
   isDark?: boolean;
 }
 
-const PollCard: React.FC<PollCardProps> = ({ poll, user, isChatOnly, canModerate, onVote, onToggleResults, onClose, onDelete, onStart, onAdjustDuration, onMarkCorrect, initialCollapsed = false, isInitiallyNew = false, secondaryColor, isProjector = false, onOpenImageLightbox, isStarting, forceCollapsed, onToggleCollapse, isDark: isDarkProp }) => {
+const PollCard: React.FC<PollCardProps> = ({ poll, user, isChatOnly, canModerate, onVote, onToggleResults, onClose, onDelete, onStart, onAdjustDuration, onAdjustOptions, onMarkCorrect, initialCollapsed = false, isInitiallyNew = false, secondaryColor, isProjector = false, onOpenImageLightbox, isStarting, forceCollapsed, onToggleCollapse, isDark: isDarkProp }) => {
   const isDark = isDarkProp !== undefined ? isDarkProp : (!canModerate && !isProjector);
   const totalVotes = Object.values(poll.votes || {}).reduce((a, b) => a + b, 0);
   const userVote = user && poll.voters ? poll.voters[user.uid] : null;
@@ -669,6 +670,51 @@ const PollCard: React.FC<PollCardProps> = ({ poll, user, isChatOnly, canModerate
 
           {isDraft && canModerate ? (
             <div className="space-y-4 py-2">
+              {(() => {
+                const allLetters = ['A', 'B', 'C', 'D', 'E'];
+                const activeOptions = (poll.options && poll.options.length > 0) ? poll.options : allLetters;
+                const toggleOption = (letter: string) => {
+                  const isCurrentlyActive = activeOptions.includes(letter);
+                  if (isCurrentlyActive && activeOptions.length <= 1) return;
+                  const nextOptions = isCurrentlyActive
+                    ? activeOptions.filter(o => o !== letter)
+                    : allLetters.filter(l => activeOptions.includes(l) || l === letter);
+                  onAdjustOptions(poll.id, nextOptions);
+                };
+                return (
+                  <div className="flex flex-col items-center gap-2 pb-3 border-b border-slate-100">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">Answer Options</span>
+                      <span className="text-[10px] font-bold text-slate-400">({activeOptions.length})</span>
+                    </div>
+                    <div className="flex items-center justify-center gap-2">
+                      {allLetters.map((letter) => {
+                        const isActive = activeOptions.includes(letter);
+                        return (
+                          <button
+                            key={letter}
+                            type="button"
+                            disabled={isStarting}
+                            onClick={() => toggleOption(letter)}
+                            title={isActive ? `Deactivate option ${letter}` : `Activate option ${letter}`}
+                            className={cn(
+                              "w-9 h-9 rounded-full font-black text-sm flex items-center justify-center transition-all cursor-pointer disabled:opacity-50",
+                              isActive
+                                ? "bg-osu-orange text-white shadow-md shadow-orange-500/25 border border-osu-orange"
+                                : "bg-slate-100 text-slate-400 border border-slate-200 hover:bg-slate-200 hover:text-slate-600"
+                            )}
+                          >
+                            {letter}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {activeOptions.length < 2 && (
+                      <span className="text-[10px] font-semibold text-amber-600">Select at least 2 options</span>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="flex flex-col items-center gap-3">
                 <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">Set Duration</span>
                 <div className="flex items-center gap-4">
@@ -717,7 +763,7 @@ const PollCard: React.FC<PollCardProps> = ({ poll, user, isChatOnly, canModerate
               </div>
               <button 
                 onClick={() => onStart(poll.id, poll.duration || 60)}
-                disabled={isStarting}
+                disabled={isStarting || (poll.options && poll.options.length < 2)}
                 className="w-full py-3 bg-osu-orange disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-black uppercase tracking-widest rounded-xl hover:bg-[#c03900] transition-all shadow-lg shadow-orange-500/20 active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {isStarting ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Start MCQ Now</span>}
@@ -3815,6 +3861,22 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
     }
   };
 
+  const handleAdjustPollOptions = async (pollId: string, newOptions: string[]) => {
+    if (!canModerate || newOptions.length < 1) return;
+    try {
+      const newVotes: Record<string, number> = {};
+      newOptions.forEach(opt => {
+        newVotes[opt] = 0;
+      });
+      await updateDoc(doc(db, 'polls', pollId), {
+        options: newOptions,
+        votes: newVotes
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
+    }
+  };
+
   const handleVote = async (pollId: string, option: string) => {
     if (!user) return;
     const poll = polls.find(p => p.id === pollId);
@@ -4811,6 +4873,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
                     onDelete={handleDeletePoll}
                     onStart={handleStartPoll}
                     onAdjustDuration={handleAdjustPollDuration}
+                    onAdjustOptions={handleAdjustPollOptions}
                     initialCollapsed={isAllCollapsed}
                     isInitiallyNew={isInitiallyNew}
                     secondaryColor={secondaryColor}
