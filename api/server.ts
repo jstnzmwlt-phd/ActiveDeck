@@ -63,7 +63,7 @@ const resolveAppOrigin = (req: express.Request): string => {
   if (host) {
     return `${proto}://${host}`;
   }
-  return 'https://activedeck.app';
+  return 'https://active-deck.app';
 };
 
 const escapeHtml = (str: string): string =>
@@ -317,7 +317,7 @@ app.post('/api/request-pin-reset', pinResetLimiter, async (req, res) => {
     const appOrigin = resolveAppOrigin(req);
     const resetUrl = `${appOrigin}/?reset_pin=${encodeURIComponent(linkToken)}`;
     const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
-    const fromEmail = process.env.RESEND_FROM_EMAIL || 'ActiveDeck <onboarding@resend.dev>';
+    const fromEmail = process.env.RESEND_FROM_EMAIL || 'ActiveDeck <noreply@active-deck.app>';
 
     const htmlBody = `
       <!DOCTYPE html>
