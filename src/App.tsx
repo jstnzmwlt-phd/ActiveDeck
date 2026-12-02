@@ -6,7 +6,7 @@ import { Header } from './components/Header';
 import { Presentation, GlobalSettings, DrawingStroke, DeckItem, SlideTextAnnotation } from './types';
 import { db } from './firebase';
 import { collection, query, orderBy, limit, onSnapshot, doc, addDoc, serverTimestamp, updateDoc, getDoc, setDoc, increment, where } from 'firebase/firestore';
-import { Presentation as PresentationIcon, Loader2, AlertCircle, Maximize, Minimize, Lock, Pen, ZoomIn, Tv, ArrowLeftRight, MessageSquare, NotebookPen, Plus, FileText, X, Download, ChevronsLeft, ChevronsRight, Edit3, Sun, Moon, Eye, KeyRound, ArrowLeft, ShieldCheck, RefreshCw } from 'lucide-react';
+import { Presentation as PresentationIcon, Loader2, AlertCircle, Maximize, Minimize, Lock, Pen, ZoomIn, Tv, ArrowLeftRight, MessageSquare, NotebookPen, Plus, FileText, X, Download, ChevronsLeft, ChevronsRight, Edit3, Sun, Moon, Eye, KeyRound, ArrowLeft, ShieldCheck, RefreshCw, Mail, CheckCircle2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BridgeProvider } from './contexts/BridgeContext';
 import { AdminGuard } from './components/AdminGuard';
@@ -474,15 +474,32 @@ function AppContent() {
 
   const [emailDomainError, setEmailDomainError] = useState<string | null>(null);
   const [checkingEmailDomain, setCheckingEmailDomain] = useState(false);
-  const [presenterEmail, setPresenterEmail] = useState<string>(() => sessionStorage.getItem('activePresenterEmail') || '');
-  const [facultyAuthStep, setFacultyAuthStep] = useState<'email' | 'enter_pin' | 'create_pin'>('email');
+  const initialResetPinTokenRef = useRef<string | null>(
+    new URLSearchParams(window.location.search).get('reset_pin')
+  );
+  const [presenterEmail, setPresenterEmail] = useState<string>(() => {
+    if (initialResetPinTokenRef.current) {
+      sessionStorage.removeItem('activePresenterEmail');
+      return '';
+    }
+    return sessionStorage.getItem('activePresenterEmail') || '';
+  });
+  const [loginEmailInput, setLoginEmailInput] = useState<string>('');
+  const [facultyAuthStep, setFacultyAuthStep] = useState<'login' | 'create_pin' | 'verify_reset'>('login');
   const [pendingPresenterEmail, setPendingPresenterEmail] = useState<string>('');
   const [pendingPresenterData, setPendingPresenterData] = useState<any>(null);
   const [facultyPinInput, setFacultyPinInput] = useState<string>('');
   const [facultyPinConfirmInput, setFacultyPinConfirmInput] = useState<string>('');
   const [facultyPinError, setFacultyPinError] = useState<string | null>(null);
+  const [facultyPinNotice, setFacultyPinNotice] = useState<string | null>(null);
+  const [pinResetChallenge, setPinResetChallenge] = useState<string>('');
+  const [pinResetCodeInput, setPinResetCodeInput] = useState<string>('');
+  const [pinResetEmailNotConfigured, setPinResetEmailNotConfigured] = useState<boolean>(false);
   const [pinResetRequested, setPinResetRequested] = useState<boolean>(false);
   const [isResettingPin, setIsResettingPin] = useState<boolean>(false);
+  const [isVerifyingResetLink, setIsVerifyingResetLink] = useState<boolean>(() => !!initialResetPinTokenRef.current);
+  const loginEmailInputRef = useRef<HTMLInputElement>(null);
+  const loginPinInputRef = useRef<HTMLInputElement>(null);
 
   const [notesTextMap, setNotesTextMap] = useState<Record<string, string>>({});
   const [studentSlideDrawingsMap, setStudentSlideDrawingsMap] = useState<Record<string, string>>({});
@@ -1033,15 +1050,117 @@ function AppContent() {
     return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
   };
 
-  const handleVerifyPresenterEmail = async (email: string) => {
-    const trimmed = email.trim().toLowerCase();
+  const decodeResetTokenEmail = (token: string): string | null => {
+    try {
+      const normalized = token.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      const parsed = JSON.parse(atob(padded));
+      return typeof parsed?.e === 'string' ? parsed.e.trim().toLowerCase() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    const token = initialResetPinTokenRef.current;
+    if (!token) return;
+    if (authLoading || !user) return;
+
+    // Consume the token once and clean up the URL bar
+    initialResetPinTokenRef.current = null;
+    if (window.history && typeof window.history.replaceState === 'function') {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('reset_pin');
+      window.history.replaceState({}, '', cleanUrl.toString());
+    }
+
+    const verifyLink = async () => {
+      setIsVerifyingResetLink(true);
+      setEmailDomainError(null);
+      setFacultyPinError(null);
+      setFacultyPinNotice(null);
+
+      try {
+        const tokenEmail = decodeResetTokenEmail(token);
+        if (!tokenEmail) {
+          setFacultyPinError('This PIN reset link is invalid. Please request a new reset email.');
+          setFacultyAuthStep('login');
+          return;
+        }
+
+        setLoginEmailInput(tokenEmail);
+        const presenterRef = doc(db, 'whitelistedPresenters', tokenEmail);
+        const presenterSnap = await getDoc(presenterRef);
+        if (!presenterSnap.exists()) {
+          setEmailDomainError("Access Denied: Your email is not registered as an authorized presenter. Please contact justin.zumwalt@okstate.edu to be whitelisted.");
+          setFacultyAuthStep('login');
+          return;
+        }
+
+        const data = presenterSnap.data() || {};
+        const res = await fetch('/api/verify-pin-reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token,
+            email: tokenEmail,
+            pinHash: data.pinHash || 'none'
+          })
+        });
+        const resData = await res.json().catch(() => ({}));
+
+        if (res.ok && resData?.valid) {
+          setPendingPresenterEmail(tokenEmail);
+          setPendingPresenterData(data);
+          setFacultyPinInput('');
+          setFacultyPinConfirmInput('');
+          setFacultyPinNotice('Email verified! Choose your new 4-digit security PIN below.');
+          setFacultyAuthStep('create_pin');
+        } else {
+          setFacultyPinError(resData?.error || 'This PIN reset link is invalid or has expired. Please request a new reset email.');
+          setFacultyAuthStep('login');
+        }
+      } catch (err: any) {
+        console.error('Error verifying PIN reset link:', err);
+        setFacultyPinError('Could not verify your PIN reset link. Please request a new reset email.');
+        setFacultyAuthStep('login');
+      } finally {
+        setIsVerifyingResetLink(false);
+      }
+    };
+
+    verifyLink();
+  }, [authLoading, user]);
+
+  const resetAuthToLogin = (preserveEmail?: string) => {
+    if (preserveEmail) {
+      setLoginEmailInput(preserveEmail);
+    }
+    setFacultyAuthStep('login');
+    setFacultyPinInput('');
+    setFacultyPinConfirmInput('');
+    setPinResetCodeInput('');
+    setPinResetChallenge('');
+    setFacultyPinError(null);
+    setFacultyPinNotice(null);
+    setPinResetEmailNotConfigured(false);
+    setPinResetRequested(false);
+  };
+
+  const handlePresenterSignIn = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmed = loginEmailInput.trim().toLowerCase();
     if (!trimmed || !trimmed.includes('@')) {
-      alert('Please enter a valid email address.');
+      setFacultyPinError('Please enter a valid presenter email address.');
+      loginEmailInputRef.current?.focus();
       return;
     }
 
     setEmailDomainError(null);
     setFacultyPinError(null);
+    setFacultyPinNotice(null);
+    setPinResetEmailNotConfigured(false);
+    setPinResetRequested(false);
     setCheckingEmailDomain(true);
 
     try {
@@ -1056,44 +1175,191 @@ function AppContent() {
       const data = presenterSnap.data() || {};
       setPendingPresenterEmail(trimmed);
       setPendingPresenterData(data);
-      setFacultyPinInput('');
-      setFacultyPinConfirmInput('');
-      setFacultyPinError(null);
-      setPinResetRequested(false);
-      setCheckingEmailDomain(false);
 
-      if (data.pinHash) {
-        setFacultyAuthStep('enter_pin');
-      } else {
+      // Approved presenter who has not set a PIN yet -> instant setup on the login screen
+      if (!data.pinHash) {
+        const enteredPin = facultyPinInput.trim();
+        setFacultyPinInput(enteredPin.length >= 4 ? enteredPin : '');
+        setFacultyPinConfirmInput('');
+        setFacultyPinNotice(
+          enteredPin.length >= 4
+            ? 'First-time sign in — please confirm your new security PIN to finish setup.'
+            : 'Your presenter email is approved, but no PIN is set yet. Create your 4-digit PIN below.'
+        );
         setFacultyAuthStep('create_pin');
+        setCheckingEmailDomain(false);
+        return;
+      }
+
+      // Approved presenter with an existing PIN -> verify PIN immediately
+      const pin = facultyPinInput.trim();
+      if (!pin) {
+        setFacultyPinError('Please enter your security PIN, or click "Set / Reset PIN" below.');
+        setCheckingEmailDomain(false);
+        setTimeout(() => loginPinInputRef.current?.focus(), 50);
+        return;
+      }
+
+      const hashed = await hashFacultyPin(pin);
+      if (hashed === data.pinHash) {
+        await completePresenterLogin(trimmed, data);
+      } else {
+        setFacultyPinError('Incorrect PIN. Please try again or click "Set / Reset PIN" below.');
+        setCheckingEmailDomain(false);
       }
     } catch (err: any) {
-      console.error('Error verifying presenter email:', err);
-      alert('An error occurred while verifying your presenter account. Please try again.');
+      console.error('Error signing in presenter:', err);
+      setFacultyPinError('An error occurred while verifying your presenter account. Please try again.');
       setCheckingEmailDomain(false);
     }
   };
 
-  const handleVerifyFacultyPin = async (e?: React.FormEvent) => {
+  const sendPinResetEmailForPresenter = async (trimmedEmail: string, presenterData: any) => {
+    setIsResettingPin(true);
+    setEmailDomainError(null);
+    setFacultyPinError(null);
+    setFacultyPinNotice(null);
+    setPinResetEmailNotConfigured(false);
+
+    try {
+      const res = await fetch('/api/request-pin-reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: trimmedEmail,
+          pinHash: presenterData?.pinHash || 'none'
+        })
+      });
+      const resData = await res.json().catch(() => ({}));
+
+      if (res.ok && resData?.challenge) {
+        setPendingPresenterEmail(trimmedEmail);
+        setPendingPresenterData(presenterData);
+        setPinResetChallenge(resData.challenge);
+        setPinResetCodeInput('');
+        setFacultyPinInput('');
+        setFacultyPinConfirmInput('');
+        setFacultyPinNotice(`We sent a PIN reset email to ${trimmedEmail}. Click the link in your email or enter the 6-digit code below.`);
+        setFacultyAuthStep('verify_reset');
+      } else if (resData?.emailNotConfigured) {
+        setPendingPresenterEmail(trimmedEmail);
+        setPendingPresenterData(presenterData);
+        setPinResetEmailNotConfigured(true);
+        setFacultyPinError(resData.error || 'Automated reset emails are not configured yet.');
+      } else {
+        setFacultyPinError(resData?.error || 'Could not send reset email. Please try again.');
+      }
+    } catch (err: any) {
+      console.error('Error requesting PIN reset email:', err);
+      setFacultyPinError('Network error sending PIN reset email. Please check your connection and try again.');
+    } finally {
+      setIsResettingPin(false);
+    }
+  };
+
+  const handleSetOrResetPin = async () => {
+    const trimmed = loginEmailInput.trim().toLowerCase();
+    if (!trimmed || !trimmed.includes('@')) {
+      setFacultyPinError('Enter your presenter email above first, then click "Set / Reset PIN".');
+      loginEmailInputRef.current?.focus();
+      return;
+    }
+
+    setEmailDomainError(null);
+    setFacultyPinError(null);
+    setFacultyPinNotice(null);
+    setPinResetEmailNotConfigured(false);
+    setPinResetRequested(false);
+    setIsResettingPin(true);
+
+    try {
+      const presenterRef = doc(db, 'whitelistedPresenters', trimmed);
+      const presenterSnap = await getDoc(presenterRef);
+      if (!presenterSnap.exists()) {
+        setEmailDomainError("Access Denied: Your email is not registered as an authorized presenter. Please contact justin.zumwalt@okstate.edu to be whitelisted.");
+        setIsResettingPin(false);
+        return;
+      }
+
+      const data = presenterSnap.data() || {};
+      setPendingPresenterEmail(trimmed);
+      setPendingPresenterData(data);
+
+      // Instant setup for approved presenters who have not set a PIN yet
+      if (!data.pinHash) {
+        setFacultyPinInput('');
+        setFacultyPinConfirmInput('');
+        setFacultyPinNotice('Your presenter email is approved and has no PIN set yet. Create your 4-digit security PIN below.');
+        setFacultyAuthStep('create_pin');
+        setIsResettingPin(false);
+        return;
+      }
+
+      // Existing PIN -> send verification email to presenter's email address
+      await sendPinResetEmailForPresenter(trimmed, data);
+    } catch (err: any) {
+      console.error('Error starting PIN setup/reset:', err);
+      setFacultyPinError('An error occurred while checking your presenter account. Please try again.');
+      setIsResettingPin(false);
+    }
+  };
+
+  const handleResendPinResetEmail = async () => {
+    if (!pendingPresenterEmail) return;
+    await sendPinResetEmailForPresenter(pendingPresenterEmail, pendingPresenterData);
+  };
+
+  const handleCompleteEmailCodeReset = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!facultyPinInput.trim()) {
-      setFacultyPinError('Please enter your 4-digit PIN.');
+    const cleanCode = pinResetCodeInput.replace(/\D/g, '');
+    const pin = facultyPinInput.trim();
+    const confirm = facultyPinConfirmInput.trim();
+
+    if (cleanCode.length !== 6) {
+      setFacultyPinError('Please enter the 6-digit verification code from your email.');
+      return;
+    }
+    if (pin.length < 4) {
+      setFacultyPinError('New PIN must be at least 4 digits.');
+      return;
+    }
+    if (pin !== confirm) {
+      setFacultyPinError('PINs do not match. Please verify.');
       return;
     }
 
     setFacultyPinError(null);
     setCheckingEmailDomain(true);
     try {
-      const hashed = await hashFacultyPin(facultyPinInput);
-      if (hashed === pendingPresenterData?.pinHash) {
-        await completePresenterLogin(pendingPresenterEmail, pendingPresenterData);
-      } else {
-        setFacultyPinError('Incorrect PIN. Please try again.');
+      const res = await fetch('/api/verify-pin-reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: pendingPresenterEmail,
+          code: cleanCode,
+          challenge: pinResetChallenge,
+          pinHash: pendingPresenterData?.pinHash || 'none'
+        })
+      });
+      const resData = await res.json().catch(() => ({}));
+
+      if (!res.ok || !resData?.valid) {
+        setFacultyPinError(resData?.error || 'Invalid or expired verification code. Please try again.');
         setCheckingEmailDomain(false);
+        return;
       }
+
+      const hashed = await hashFacultyPin(pin);
+      const presenterRef = doc(db, 'whitelistedPresenters', pendingPresenterEmail);
+      await updateDoc(presenterRef, {
+        pinHash: hashed,
+        pinCreatedAt: serverTimestamp(),
+        pinResetAt: serverTimestamp()
+      });
+      await completePresenterLogin(pendingPresenterEmail, { ...pendingPresenterData, pinHash: hashed });
     } catch (err: any) {
-      console.error('Error verifying PIN:', err);
-      setFacultyPinError('Verification error: ' + (err?.message || err));
+      console.error('Error completing email PIN reset:', err);
+      setFacultyPinError('Failed to verify code and save new PIN: ' + (err?.message || err));
       setCheckingEmailDomain(false);
     }
   };
@@ -1117,10 +1383,14 @@ function AppContent() {
     try {
       const hashed = await hashFacultyPin(pin);
       const presenterRef = doc(db, 'whitelistedPresenters', pendingPresenterEmail);
-      await updateDoc(presenterRef, {
+      const updatePayload: Record<string, any> = {
         pinHash: hashed,
         pinCreatedAt: serverTimestamp()
-      });
+      };
+      if (pendingPresenterData?.pinHash) {
+        updatePayload.pinResetAt = serverTimestamp();
+      }
+      await updateDoc(presenterRef, updatePayload);
       await completePresenterLogin(pendingPresenterEmail, { ...pendingPresenterData, pinHash: hashed });
     } catch (err: any) {
       console.error('Error saving faculty PIN:', err);
@@ -1129,14 +1399,15 @@ function AppContent() {
     }
   };
 
-  const handleRequestPinReset = async () => {
-    if (!pendingPresenterEmail) return;
+  const handleNotifyAdminPinReset = async () => {
+    const targetEmail = (pendingPresenterEmail || loginEmailInput).trim().toLowerCase();
+    if (!targetEmail) return;
     setIsResettingPin(true);
     try {
       await fetch('/api/notify-pin-reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: pendingPresenterEmail })
+        body: JSON.stringify({ email: targetEmail })
       });
       setPinResetRequested(true);
     } catch (err) {
@@ -1201,8 +1472,10 @@ function AppContent() {
     localStorage.setItem('activeDeckLastPresenterEmail', trimmed);
     setFacultyPinInput('');
     setFacultyPinConfirmInput('');
+    setPinResetCodeInput('');
+    setPinResetChallenge('');
     setPresenterEmail(trimmed);
-    setFacultyAuthStep('email');
+    setFacultyAuthStep('login');
     setCheckingEmailDomain(false);
 
     const targetPresentationId = presentation?.id || activePresentationId;
@@ -1971,50 +2244,85 @@ function AppContent() {
 
   // Ask for presenter's email & PIN before letting them proceed to the presenter screen (bypass for chat & projector)
   if (!isChatOnly && !isProjector && !presenterEmail) {
+    const formatSixDigitCode = (raw: string) =>
+      raw.length > 3 ? `${raw.slice(0, 3)} ${raw.slice(3)}` : raw;
+
     return (
-      <div className="h-full w-full flex flex-col items-center justify-center bg-slate-950 text-white p-6">
-        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl shadow-orange-500/5 text-center space-y-6 animate-in zoom-in-95 duration-200">
+      <div className="h-full w-full flex flex-col items-center justify-center bg-slate-950 text-white p-6 overflow-y-auto">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl shadow-orange-500/5 text-center space-y-6 animate-in zoom-in-95 duration-200 my-auto">
           <div className="w-16 h-16 bg-osu-orange/10 border border-osu-orange/20 text-osu-orange rounded-2xl flex items-center justify-center mx-auto shadow-lg shadow-orange-500/10">
-            {facultyAuthStep === 'email' ? (
+            {isVerifyingResetLink ? (
+              <Loader2 className="w-8 h-8 text-osu-orange animate-spin" />
+            ) : facultyAuthStep === 'login' ? (
               <PresentationIcon className="w-8 h-8 animate-pulse" />
-            ) : facultyAuthStep === 'create_pin' ? (
-              <ShieldCheck className="w-8 h-8 text-osu-orange" />
+            ) : facultyAuthStep === 'verify_reset' ? (
+              <Mail className="w-8 h-8 text-osu-orange" />
             ) : (
-              <KeyRound className="w-8 h-8 text-osu-orange animate-pulse" />
+              <ShieldCheck className="w-8 h-8 text-osu-orange" />
             )}
           </div>
 
-          {facultyAuthStep === 'email' && (
+          {isVerifyingResetLink ? (
+            <div className="space-y-2 py-4">
+              <h1 className="text-2xl font-black uppercase tracking-wide text-white">Verifying Reset Link</h1>
+              <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
+                Please wait while we verify your PIN reset link...
+              </p>
+            </div>
+          ) : facultyAuthStep === 'login' ? (
             <>
               <div className="space-y-2">
                 <h1 className="text-2xl font-black uppercase tracking-wide text-white">Welcome to ActiveDeck</h1>
                 <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-                  Please enter your presenter email address. This will be used to generate your display name and log your sessions in the attendance registry.
+                  Enter your approved presenter email and security PIN to start your session.
                 </p>
               </div>
-              <form 
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const formData = new FormData(e.currentTarget);
-                  const email = formData.get('email') as string;
-                  handleVerifyPresenterEmail(email);
-                }} 
-                className="space-y-4 pt-2"
-              >
+              <form onSubmit={handlePresenterSignIn} className="space-y-4 pt-1">
                 <div className="space-y-1 text-left relative">
                   <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Presenter Email</label>
-                  <input 
-                    type="email" 
-                    name="email"
+                  <input
+                    ref={loginEmailInputRef}
+                    type="email"
+                    name="username"
                     autoComplete="username"
                     required
-                    disabled={checkingEmailDomain}
-                    defaultValue={pendingPresenterEmail}
+                    disabled={checkingEmailDomain || isResettingPin}
+                    value={loginEmailInput}
+                    onChange={(e) => {
+                      setLoginEmailInput(e.target.value);
+                      if (emailDomainError) setEmailDomainError(null);
+                      if (facultyPinError) setFacultyPinError(null);
+                    }}
                     placeholder="e.g. name@institution.edu"
                     className="w-full h-12 rounded-xl px-4 text-sm text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
                   />
                 </div>
-                
+
+                <div className="space-y-1 text-left relative">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Security PIN</label>
+                    <span className="text-[10px] text-slate-500">New presenter? Leave blank or click Set / Reset PIN</span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      ref={loginPinInputRef}
+                      type="password"
+                      name="password"
+                      autoComplete="current-password"
+                      inputMode="numeric"
+                      value={facultyPinInput}
+                      onChange={(e) => {
+                        setFacultyPinInput(e.target.value);
+                        if (facultyPinError) setFacultyPinError(null);
+                      }}
+                      placeholder="••••"
+                      disabled={checkingEmailDomain || isResettingPin}
+                      className="w-full h-12 rounded-xl px-4 pr-10 text-center font-mono text-xl tracking-[0.3em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
+                    />
+                    <KeyRound className="w-4 h-4 text-slate-600 absolute right-4 top-4 pointer-events-none" />
+                  </div>
+                </div>
+
                 {emailDomainError && (
                   <div className="flex items-start gap-3 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-200 text-xs text-left animate-in fade-in-50 duration-200">
                     <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
@@ -2025,21 +2333,79 @@ function AppContent() {
                   </div>
                 )}
 
-                <button 
+                {facultyPinError && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs text-left animate-in fade-in-50 duration-200">
+                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                    <div className="space-y-2 flex-1">
+                      <p className="leading-relaxed">{facultyPinError}</p>
+                      {pinResetEmailNotConfigured && !pinResetRequested && (
+                        <button
+                          type="button"
+                          onClick={handleNotifyAdminPinReset}
+                          disabled={isResettingPin}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-osu-orange/20 hover:bg-osu-orange/30 border border-osu-orange/40 text-osu-orange text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isResettingPin ? (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              <span>Notifying Admin...</span>
+                            </>
+                          ) : (
+                            <span>Notify Admin to Reset PIN</span>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {pinResetRequested && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-200 text-xs text-left animate-in fade-in-50 duration-200">
+                    <ShieldCheck className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold text-sky-400">Admin Notified</p>
+                      <p className="text-[11px] leading-relaxed opacity-90">
+                        An alert was sent to Justin Zumwalt. Once reset, click Set / Reset PIN to create a new PIN.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <button
                   type="submit"
-                  disabled={checkingEmailDomain}
+                  disabled={checkingEmailDomain || isResettingPin}
                   className="w-full h-12 bg-osu-orange hover:bg-[#c03900] text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all shadow-lg shadow-orange-500/15 active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
                 >
                   {checkingEmailDomain ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Verifying Presenter Account...</span>
+                      <span>Signing In...</span>
                     </>
                   ) : (
-                    'Continue'
+                    'Sign In'
                   )}
                 </button>
-                <button 
+
+                <button
+                  type="button"
+                  onClick={handleSetOrResetPin}
+                  disabled={checkingEmailDomain || isResettingPin}
+                  className="w-full h-11 border border-osu-orange/30 hover:border-osu-orange/60 bg-osu-orange/5 hover:bg-osu-orange/15 text-orange-300 hover:text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {isResettingPin ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Checking Account & Sending Email...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Set / Reset PIN</span>
+                    </>
+                  )}
+                </button>
+
+                <button
                   type="button"
                   onClick={() => {
                     sessionStorage.removeItem('presenterMode');
@@ -2051,32 +2417,33 @@ function AppContent() {
                 </button>
               </form>
             </>
-          )}
-
-          {facultyAuthStep === 'enter_pin' && (
+          ) : facultyAuthStep === 'verify_reset' ? (
             <>
               <div className="space-y-2">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-slate-300 text-xs font-mono">
                   <span>{pendingPresenterEmail}</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setFacultyAuthStep('email');
-                      setFacultyPinInput('');
-                      setFacultyPinError(null);
-                    }}
+                    onClick={() => resetAuthToLogin(pendingPresenterEmail)}
                     className="text-osu-orange hover:underline text-[10px] font-bold uppercase tracking-wider cursor-pointer ml-1"
                   >
                     Change
                   </button>
                 </div>
-                <h1 className="text-2xl font-black uppercase tracking-wide text-white">Enter Faculty PIN</h1>
+                <h1 className="text-2xl font-black uppercase tracking-wide text-white">Reset Security PIN</h1>
                 <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-                  Enter your security PIN to unlock your presentation workspace and student attendance records.
+                  Enter the 6-digit code sent to your presenter email (or click the link in that email) to choose a new PIN.
                 </p>
               </div>
 
-              <form onSubmit={handleVerifyFacultyPin} className="space-y-4 pt-2">
+              {facultyPinNotice && (
+                <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-200 text-xs text-left animate-in fade-in-50 duration-200">
+                  <Mail className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" />
+                  <p className="leading-relaxed opacity-95">{facultyPinNotice}</p>
+                </div>
+              )}
+
+              <form onSubmit={handleCompleteEmailCodeReset} className="space-y-4 pt-1">
                 <input
                   type="email"
                   name="username"
@@ -2087,23 +2454,58 @@ function AppContent() {
                   aria-hidden="true"
                   className="sr-only"
                 />
+
                 <div className="space-y-1 text-left relative">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Security PIN</label>
-                  <div className="relative">
-                    <input 
-                      type="password"
-                      name="password"
-                      autoComplete="current-password"
-                      autoFocus
-                      required
-                      value={facultyPinInput}
-                      onChange={(e) => setFacultyPinInput(e.target.value)}
-                      placeholder="••••"
-                      disabled={checkingEmailDomain}
-                      className="w-full h-12 rounded-xl px-4 text-center font-mono text-xl tracking-[0.3em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
-                    />
-                    <KeyRound className="w-4 h-4 text-slate-600 absolute right-4 top-4 pointer-events-none" />
-                  </div>
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">6-Digit Email Verification Code</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    required
+                    maxLength={7}
+                    value={formatSixDigitCode(pinResetCodeInput)}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setPinResetCodeInput(digits);
+                      if (facultyPinError) setFacultyPinError(null);
+                    }}
+                    placeholder="000 000"
+                    disabled={checkingEmailDomain || isResettingPin}
+                    className="w-full h-12 rounded-xl px-4 text-center font-mono text-2xl font-black tracking-[0.25em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
+                  />
+                </div>
+
+                <div className="space-y-1 text-left relative">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">New 4-Digit PIN</label>
+                  <input
+                    type="password"
+                    name="new-password"
+                    autoComplete="new-password"
+                    inputMode="numeric"
+                    required
+                    value={facultyPinInput}
+                    onChange={(e) => setFacultyPinInput(e.target.value)}
+                    placeholder="••••"
+                    disabled={checkingEmailDomain || isResettingPin}
+                    className="w-full h-12 rounded-xl px-4 text-center font-mono text-xl tracking-[0.3em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
+                  />
+                </div>
+
+                <div className="space-y-1 text-left relative">
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Confirm New PIN</label>
+                  <input
+                    type="password"
+                    name="confirm-password"
+                    autoComplete="new-password"
+                    inputMode="numeric"
+                    required
+                    value={facultyPinConfirmInput}
+                    onChange={(e) => setFacultyPinConfirmInput(e.target.value)}
+                    placeholder="••••"
+                    disabled={checkingEmailDomain || isResettingPin}
+                    className="w-full h-12 rounded-xl px-4 text-center font-mono text-xl tracking-[0.3em] text-white bg-slate-950 border border-slate-800 focus:outline-none focus:ring-2 focus:ring-osu-orange focus:border-transparent transition-all placeholder-slate-700 disabled:opacity-50"
+                  />
                 </div>
 
                 {facultyPinError && (
@@ -2113,83 +2515,69 @@ function AppContent() {
                   </div>
                 )}
 
-                {pinResetRequested && (
-                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-200 text-xs text-left animate-in fade-in-50 duration-200">
-                    <ShieldCheck className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <p className="font-bold text-sky-400">PIN Reset Requested</p>
-                      <p className="text-[11px] leading-relaxed opacity-90">
-                        An alert was sent to Justin Zumwalt. Once reset, entering your email will prompt you to set a new PIN.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                <button 
+                <button
                   type="submit"
-                  disabled={checkingEmailDomain}
+                  disabled={checkingEmailDomain || isResettingPin}
                   className="w-full h-12 bg-osu-orange hover:bg-[#c03900] text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all shadow-lg shadow-orange-500/15 active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
                   {checkingEmailDomain ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Unlocking Session...</span>
+                      <span>Verifying & Saving PIN...</span>
                     </>
                   ) : (
-                    'Unlock Session'
+                    'Verify Code & Save New PIN'
                   )}
                 </button>
 
                 <div className="flex items-center justify-between pt-1">
                   <button
                     type="button"
-                    onClick={handleRequestPinReset}
-                    disabled={isResettingPin || pinResetRequested}
+                    onClick={handleResendPinResetEmail}
+                    disabled={isResettingPin || checkingEmailDomain}
                     className="text-[11px] font-bold text-slate-400 hover:text-osu-orange transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {isResettingPin ? 'Sending alert...' : 'Forgot PIN? Request Reset'}
+                    {isResettingPin ? 'Sending...' : 'Resend Reset Email'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setFacultyAuthStep('email');
-                      setFacultyPinInput('');
-                      setFacultyPinError(null);
-                    }}
+                    onClick={() => resetAuthToLogin(pendingPresenterEmail)}
                     className="text-[11px] font-bold text-slate-500 hover:text-white transition-colors cursor-pointer"
                   >
-                    Back
+                    Back to Sign In
                   </button>
                 </div>
               </form>
             </>
-          )}
-
-          {facultyAuthStep === 'create_pin' && (
+          ) : (
             <>
               <div className="space-y-2">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-slate-300 text-xs font-mono">
                   <span>{pendingPresenterEmail}</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setFacultyAuthStep('email');
-                      setFacultyPinInput('');
-                      setFacultyPinConfirmInput('');
-                      setFacultyPinError(null);
-                    }}
+                    onClick={() => resetAuthToLogin(pendingPresenterEmail)}
                     className="text-osu-orange hover:underline text-[10px] font-bold uppercase tracking-wider cursor-pointer ml-1"
                   >
                     Change
                   </button>
                 </div>
-                <h1 className="text-2xl font-black uppercase tracking-wide text-white">Create Security PIN</h1>
+                <h1 className="text-2xl font-black uppercase tracking-wide text-white">
+                  {pendingPresenterData?.pinHash ? 'Set New Security PIN' : 'Create Security PIN'}
+                </h1>
                 <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-                  Protect your decks, attendance records, and sessions by creating a 4-digit PIN for your account.
+                  Protect your decks, attendance records, and sessions by setting a 4-digit PIN for your account.
                 </p>
               </div>
 
-              <form onSubmit={handleCreateFacultyPin} className="space-y-4 pt-2">
+              {facultyPinNotice && (
+                <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-200 text-xs text-left animate-in fade-in-50 duration-200">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+                  <p className="leading-relaxed opacity-95">{facultyPinNotice}</p>
+                </div>
+              )}
+
+              <form onSubmit={handleCreateFacultyPin} className="space-y-4 pt-1">
                 <input
                   type="email"
                   name="username"
@@ -2201,12 +2589,15 @@ function AppContent() {
                   className="sr-only"
                 />
                 <div className="space-y-1 text-left relative">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Create 4-Digit PIN</label>
-                  <input 
+                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">
+                    {pendingPresenterData?.pinHash ? 'New 4-Digit PIN' : 'Create 4-Digit PIN'}
+                  </label>
+                  <input
                     type="password"
                     name="new-password"
                     autoComplete="new-password"
-                    autoFocus
+                    inputMode="numeric"
+                    autoFocus={!facultyPinInput}
                     required
                     value={facultyPinInput}
                     onChange={(e) => setFacultyPinInput(e.target.value)}
@@ -2218,10 +2609,12 @@ function AppContent() {
 
                 <div className="space-y-1 text-left relative">
                   <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500">Confirm 4-Digit PIN</label>
-                  <input 
+                  <input
                     type="password"
                     name="confirm-password"
                     autoComplete="new-password"
+                    inputMode="numeric"
+                    autoFocus={!!facultyPinInput}
                     required
                     value={facultyPinConfirmInput}
                     onChange={(e) => setFacultyPinConfirmInput(e.target.value)}
@@ -2238,7 +2631,7 @@ function AppContent() {
                   </div>
                 )}
 
-                <button 
+                <button
                   type="submit"
                   disabled={checkingEmailDomain}
                   className="w-full h-12 bg-osu-orange hover:bg-[#c03900] text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all shadow-lg shadow-orange-500/15 active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
@@ -2248,6 +2641,8 @@ function AppContent() {
                       <Loader2 className="w-4 h-4 animate-spin" />
                       <span>Saving PIN & Starting Session...</span>
                     </>
+                  ) : pendingPresenterData?.pinHash ? (
+                    'Save New PIN & Sign In'
                   ) : (
                     'Save PIN & Start Session'
                   )}
@@ -2256,15 +2651,10 @@ function AppContent() {
                 <div className="text-center pt-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setFacultyAuthStep('email');
-                      setFacultyPinInput('');
-                      setFacultyPinConfirmInput('');
-                      setFacultyPinError(null);
-                    }}
+                    onClick={() => resetAuthToLogin(pendingPresenterEmail)}
                     className="text-[11px] font-bold text-slate-500 hover:text-white transition-colors cursor-pointer"
                   >
-                    Back to Email
+                    Back to Sign In
                   </button>
                 </div>
               </form>

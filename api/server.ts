@@ -1,5 +1,6 @@
 import express from "express";
 import path from "path";
+import crypto from "crypto";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import helmet from "helmet";
@@ -24,6 +25,54 @@ const fileLimiter = rateLimit({
   legacyHeaders: false,
   message: "Too many requests from this IP, please try again after 15 minutes."
 });
+
+const pinResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 15, // limit each IP to 15 PIN reset requests/verifications per 15 minutes
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many PIN reset attempts. Please try again in 15 minutes." }
+});
+
+const getPinResetSecret = (): string | null => {
+  const raw = process.env.PIN_RESET_SECRET || process.env.RESEND_API_KEY;
+  if (!raw) return null;
+  return crypto.createHash('sha256').update(`activedeck-pin-reset:${raw}`).digest('hex');
+};
+
+const computeResetHmac = (secret: string, payload: string): string => {
+  return crypto.createHmac('sha256', secret).update(payload).digest('hex');
+};
+
+const safeEqualHex = (a: string, b: string): boolean => {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
+const resolveAppOrigin = (req: express.Request): string => {
+  if (process.env.APP_URL) {
+    return process.env.APP_URL.replace(/\/+$/, '');
+  }
+  const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim();
+  const forwardedHost = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim();
+  const proto = forwardedProto || req.protocol || 'https';
+  const host = forwardedHost || req.get('host');
+  if (host) {
+    return `${proto}://${host}`;
+  }
+  return 'https://activedeck.app';
+};
+
+const escapeHtml = (str: string): string =>
+  str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 // Serve a self-unregistering service worker to force client browser updates
 app.get(['/service-worker.js', '/service_worker.js'], (req, res) => {
@@ -229,6 +278,226 @@ app.post('/api/notify-pin-reset', fileLimiter, async (req, res) => {
   } catch (err: any) {
     console.error('Error in /api/notify-pin-reset:', err);
     return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.post('/api/request-pin-reset', pinResetLimiter, async (req, res) => {
+  try {
+    const { email, pinHash } = req.body || {};
+    const trimmedEmail = String(email || '').trim().toLowerCase();
+
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      return res.status(400).json({ error: 'Please provide a valid presenter email address.' });
+    }
+
+    const resendApiKey = process.env.RESEND_API_KEY;
+    const secret = getPinResetSecret();
+    if (!resendApiKey || !secret) {
+      console.warn('RESEND_API_KEY is not configured; cannot send PIN reset email.');
+      return res.status(503).json({
+        error: 'Automated PIN reset email is not configured on the server yet (missing RESEND_API_KEY).',
+        emailNotConfigured: true
+      });
+    }
+
+    const code = String(crypto.randomInt(100000, 999999));
+    const expiresInMinutes = 15;
+    const expiresAt = Date.now() + expiresInMinutes * 60 * 1000;
+    const pinState = pinHash ? String(pinHash) : 'none';
+
+    const codeSig = computeResetHmac(secret, `code|${trimmedEmail}|${code}|${expiresAt}|${pinState}`);
+    const challenge = `${expiresAt}.${codeSig}`;
+
+    const linkSig = computeResetHmac(secret, `link|${trimmedEmail}|${expiresAt}|${pinState}`);
+    const linkToken = Buffer.from(
+      JSON.stringify({ e: trimmedEmail, x: expiresAt, s: linkSig }),
+      'utf8'
+    ).toString('base64url');
+
+    const appOrigin = resolveAppOrigin(req);
+    const resetUrl = `${appOrigin}/?reset_pin=${encodeURIComponent(linkToken)}`;
+    const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
+    const fromEmail = process.env.RESEND_FROM_EMAIL || 'ActiveDeck <onboarding@resend.dev>';
+
+    const htmlBody = `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        </head>
+        <body style="margin:0;padding:0;background-color:#020617;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#f8fafc;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#020617;padding:32px 16px;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background-color:#0f172a;border:1px solid #1e293b;border-radius:20px;padding:32px;">
+                  <tr>
+                    <td align="center" style="padding-bottom:20px;">
+                      <div style="display:inline-block;background-color:rgba(254,92,0,0.12);border:1px solid rgba(254,92,0,0.3);border-radius:14px;padding:10px 18px;color:#FE5C00;font-weight:900;font-size:14px;letter-spacing:0.12em;text-transform:uppercase;">
+                        ActiveDeck
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="center" style="padding-bottom:12px;">
+                      <h1 style="margin:0;font-size:22px;font-weight:800;color:#ffffff;letter-spacing:-0.01em;">
+                        Reset Your Security PIN
+                      </h1>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="center" style="padding-bottom:24px;color:#94a3b8;font-size:14px;line-height:1.6;">
+                      We received a request to reset the presenter security PIN for <strong style="color:#e2e8f0;">${escapeHtml(trimmedEmail)}</strong>.
+                      Enter the 6-digit verification code below on the ActiveDeck login page, or click the button to reset directly.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="center" style="padding-bottom:24px;">
+                      <div style="background-color:#020617;border:1px solid #1e293b;border-radius:14px;padding:18px 24px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:32px;font-weight:900;letter-spacing:0.25em;color:#ffffff;">
+                        ${formattedCode}
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="center" style="padding-bottom:24px;">
+                      <a href="${escapeHtml(resetUrl)}" style="display:inline-block;background-color:#FE5C00;color:#ffffff;text-decoration:none;font-weight:800;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;padding:14px 28px;border-radius:12px;">
+                        Reset Security PIN
+                      </a>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="center" style="border-top:1px solid #1e293b;padding-top:20px;color:#64748b;font-size:12px;line-height:1.6;">
+                      This code and link expire in ${expiresInMinutes} minutes and can only be used once.<br />
+                      If you did not request a PIN reset, you can safely ignore this email.
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+      </html>
+    `;
+
+    const textBody = [
+      'ActiveDeck — Reset Your Security PIN',
+      '',
+      `We received a request to reset the presenter security PIN for ${trimmedEmail}.`,
+      '',
+      `Your 6-digit verification code: ${formattedCode}`,
+      '',
+      `Or open this link directly to set a new PIN: ${resetUrl}`,
+      '',
+      `This code and link expire in ${expiresInMinutes} minutes and can only be used once.`,
+      'If you did not request a PIN reset, you can safely ignore this email.'
+    ].join('\n');
+
+    const resendResponse = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [trimmedEmail],
+        subject: 'ActiveDeck — Reset Your Presenter Security PIN',
+        html: htmlBody,
+        text: textBody
+      })
+    });
+
+    if (!resendResponse.ok) {
+      const errorData = await resendResponse.json().catch(() => ({}));
+      console.error('Resend API error sending PIN reset email:', resendResponse.status, errorData);
+      return res.status(502).json({
+        error: errorData?.message || 'Failed to send PIN reset email. Please verify your Resend sender configuration.'
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      challenge,
+      expiresInMinutes
+    });
+  } catch (err: any) {
+    console.error('Error in /api/request-pin-reset:', err);
+    return res.status(500).json({ error: 'Internal server error while sending reset email.' });
+  }
+});
+
+app.post('/api/verify-pin-reset', pinResetLimiter, async (req, res) => {
+  try {
+    const secret = getPinResetSecret();
+    if (!secret) {
+      return res.status(503).json({ error: 'PIN reset verification is not configured on the server.' });
+    }
+
+    const { email, code, challenge, token, pinHash } = req.body || {};
+    const pinState = pinHash ? String(pinHash) : 'none';
+
+    if (token && typeof token === 'string') {
+      let parsed: { e?: string; x?: number; s?: string };
+      try {
+        const decoded = Buffer.from(token, 'base64url').toString('utf8');
+        parsed = JSON.parse(decoded);
+      } catch {
+        return res.status(400).json({ error: 'Invalid PIN reset link.' });
+      }
+
+      const tokenEmail = typeof parsed.e === 'string' ? parsed.e.trim().toLowerCase() : '';
+      const expiresAt = typeof parsed.x === 'number' ? parsed.x : 0;
+      const sig = typeof parsed.s === 'string' ? parsed.s : '';
+
+      if (!tokenEmail || !expiresAt || !sig) {
+        return res.status(400).json({ error: 'Malformed PIN reset link.' });
+      }
+
+      if (email && String(email).trim().toLowerCase() !== tokenEmail) {
+        return res.status(401).json({ error: 'PIN reset link does not match this presenter email.' });
+      }
+
+      if (Date.now() > expiresAt) {
+        return res.status(400).json({ error: 'This PIN reset link has expired. Please request a new reset email.' });
+      }
+
+      const expectedSig = computeResetHmac(secret, `link|${tokenEmail}|${expiresAt}|${pinState}`);
+      if (!safeEqualHex(sig, expectedSig)) {
+        return res.status(401).json({ error: 'This PIN reset link is invalid or has already been used.' });
+      }
+
+      return res.status(200).json({ valid: true, email: tokenEmail });
+    }
+
+    // 6-digit verification code + challenge flow
+    const trimmedEmail = String(email || '').trim().toLowerCase();
+    const cleanCode = String(code || '').replace(/\D/g, '');
+    const challengeStr = String(challenge || '');
+
+    if (!trimmedEmail || !cleanCode || !challengeStr) {
+      return res.status(400).json({ error: 'Email, verification code, and reset session are required.' });
+    }
+
+    const parts = challengeStr.split('.');
+    if (parts.length !== 2) {
+      return res.status(400).json({ error: 'Invalid reset session. Please request a new reset email.' });
+    }
+
+    const expiresAt = Number(parts[0]);
+    const sig = parts[1];
+    if (!expiresAt || isNaN(expiresAt) || Date.now() > expiresAt) {
+      return res.status(400).json({ error: 'This verification code has expired. Please request a new reset email.' });
+    }
+
+    const expectedSig = computeResetHmac(secret, `code|${trimmedEmail}|${cleanCode}|${expiresAt}|${pinState}`);
+    if (!safeEqualHex(sig, expectedSig)) {
+      return res.status(401).json({ error: 'Invalid verification code. Please check your email and try again.' });
+    }
+
+    return res.status(200).json({ valid: true, email: trimmedEmail });
+  } catch (err: any) {
+    console.error('Error in /api/verify-pin-reset:', err);
+    return res.status(500).json({ error: 'Internal server error while verifying reset request.' });
   }
 });
 
