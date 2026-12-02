@@ -52,20 +52,6 @@ const safeEqualHex = (a: string, b: string): boolean => {
   return crypto.timingSafeEqual(bufA, bufB);
 };
 
-const resolveAppOrigin = (req: express.Request): string => {
-  if (process.env.APP_URL) {
-    return process.env.APP_URL.replace(/\/+$/, '');
-  }
-  const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim();
-  const forwardedHost = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim();
-  const proto = forwardedProto || req.protocol || 'https';
-  const host = forwardedHost || req.get('host');
-  if (host) {
-    return `${proto}://${host}`;
-  }
-  return 'https://active-deck.app';
-};
-
 const escapeHtml = (str: string): string =>
   str
     .replace(/&/g, '&amp;')
@@ -308,88 +294,69 @@ app.post('/api/request-pin-reset', pinResetLimiter, async (req, res) => {
     const codeSig = computeResetHmac(secret, `code|${trimmedEmail}|${code}|${expiresAt}|${pinState}`);
     const challenge = `${expiresAt}.${codeSig}`;
 
-    const linkSig = computeResetHmac(secret, `link|${trimmedEmail}|${expiresAt}|${pinState}`);
-    const linkToken = Buffer.from(
-      JSON.stringify({ e: trimmedEmail, x: expiresAt, s: linkSig }),
-      'utf8'
-    ).toString('base64url');
-
-    const appOrigin = resolveAppOrigin(req);
-    const resetUrl = `${appOrigin}/?reset_pin=${encodeURIComponent(linkToken)}`;
     const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
-    const fromEmail = process.env.RESEND_FROM_EMAIL || 'ActiveDeck <noreply@active-deck.app>';
+    const fromEmail = process.env.RESEND_FROM_EMAIL || 'ActiveDeck <support@active-deck.app>';
+    const replyToEmail = process.env.RESEND_REPLY_TO || 'justin.zumwalt@okstate.edu';
 
-    const htmlBody = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        </head>
-        <body style="margin:0;padding:0;background-color:#020617;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#f8fafc;">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#020617;padding:32px 16px;">
+    const htmlBody = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Your ActiveDeck verification code</title>
+  </head>
+  <body style="margin:0;padding:24px 16px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:32px;">
             <tr>
-              <td align="center">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;background-color:#0f172a;border:1px solid #1e293b;border-radius:20px;padding:32px;">
-                  <tr>
-                    <td align="center" style="padding-bottom:20px;">
-                      <div style="display:inline-block;background-color:rgba(254,92,0,0.12);border:1px solid rgba(254,92,0,0.3);border-radius:14px;padding:10px 18px;color:#FE5C00;font-weight:900;font-size:14px;letter-spacing:0.12em;text-transform:uppercase;">
-                        ActiveDeck
-                      </div>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td align="center" style="padding-bottom:12px;">
-                      <h1 style="margin:0;font-size:22px;font-weight:800;color:#ffffff;letter-spacing:-0.01em;">
-                        Reset Your Security PIN
-                      </h1>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td align="center" style="padding-bottom:24px;color:#94a3b8;font-size:14px;line-height:1.6;">
-                      We received a request to reset the presenter security PIN for <strong style="color:#e2e8f0;">${escapeHtml(trimmedEmail)}</strong>.
-                      Enter the 6-digit verification code below on the ActiveDeck login page, or click the button to reset directly.
-                    </td>
-                  </tr>
-                  <tr>
-                    <td align="center" style="padding-bottom:24px;">
-                      <div style="background-color:#020617;border:1px solid #1e293b;border-radius:14px;padding:18px 24px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:32px;font-weight:900;letter-spacing:0.25em;color:#ffffff;">
-                        ${formattedCode}
-                      </div>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td align="center" style="padding-bottom:24px;">
-                      <a href="${escapeHtml(resetUrl)}" style="display:inline-block;background-color:#FE5C00;color:#ffffff;text-decoration:none;font-weight:800;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;padding:14px 28px;border-radius:12px;">
-                        Reset Security PIN
-                      </a>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td align="center" style="border-top:1px solid #1e293b;padding-top:20px;color:#64748b;font-size:12px;line-height:1.6;">
-                      This code and link expire in ${expiresInMinutes} minutes and can only be used once.<br />
-                      If you did not request a PIN reset, you can safely ignore this email.
-                    </td>
-                  </tr>
-                </table>
+              <td style="padding-bottom:16px;font-size:15px;font-weight:700;color:#ea580c;">
+                ActiveDeck
+              </td>
+            </tr>
+            <tr>
+              <td style="padding-bottom:12px;font-size:20px;font-weight:700;color:#0f172a;">
+                Your verification code
+              </td>
+            </tr>
+            <tr>
+              <td style="padding-bottom:20px;font-size:14px;line-height:1.6;color:#334155;">
+                Hello,<br /><br />
+                Use the 6-digit code below on the ActiveDeck presenter sign-in screen to update the PIN for <strong>${escapeHtml(trimmedEmail)}</strong>.
+              </td>
+            </tr>
+            <tr>
+              <td align="center" style="padding-bottom:20px;">
+                <div style="background-color:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;padding:16px 24px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:0.2em;color:#0f172a;">
+                  ${formattedCode}
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="font-size:13px;line-height:1.6;color:#64748b;border-top:1px solid #e2e8f0;padding-top:16px;">
+                This code expires in ${expiresInMinutes} minutes and can only be used once.<br />
+                If you did not request this code, you can ignore this message.
               </td>
             </tr>
           </table>
-        </body>
-      </html>
-    `;
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
 
     const textBody = [
-      'ActiveDeck — Reset Your Security PIN',
+      'ActiveDeck',
       '',
-      `We received a request to reset the presenter security PIN for ${trimmedEmail}.`,
+      'Hello,',
       '',
-      `Your 6-digit verification code: ${formattedCode}`,
+      `Use the 6-digit verification code below on the ActiveDeck presenter sign-in screen to update the PIN for ${trimmedEmail}:`,
       '',
-      `Or open this link directly to set a new PIN: ${resetUrl}`,
+      formattedCode,
       '',
-      `This code and link expire in ${expiresInMinutes} minutes and can only be used once.`,
-      'If you did not request a PIN reset, you can safely ignore this email.'
+      `This code expires in ${expiresInMinutes} minutes and can only be used once.`,
+      'If you did not request this code, you can ignore this message.'
     ].join('\n');
 
     const resendResponse = await fetch('https://api.resend.com/emails', {
@@ -400,8 +367,9 @@ app.post('/api/request-pin-reset', pinResetLimiter, async (req, res) => {
       },
       body: JSON.stringify({
         from: fromEmail,
+        reply_to: replyToEmail,
         to: [trimmedEmail],
-        subject: 'ActiveDeck — Reset Your Presenter Security PIN',
+        subject: 'Your ActiveDeck verification code',
         html: htmlBody,
         text: textBody
       })

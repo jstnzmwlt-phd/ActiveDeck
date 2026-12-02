@@ -1239,7 +1239,7 @@ function AppContent() {
         setPinResetCodeInput('');
         setFacultyPinInput('');
         setFacultyPinConfirmInput('');
-        setFacultyPinNotice(`We sent a PIN reset email to ${trimmedEmail}. Click the link in your email or enter the 6-digit code below.`);
+        setFacultyPinNotice(`We sent a 6-digit verification code to ${trimmedEmail}. Enter the code below along with your new PIN.`);
         setFacultyAuthStep('verify_reset');
       } else if (resData?.emailNotConfigured) {
         setPendingPresenterEmail(trimmedEmail);
@@ -2432,7 +2432,7 @@ function AppContent() {
                 </div>
                 <h1 className="text-2xl font-black uppercase tracking-wide text-white">Reset Security PIN</h1>
                 <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-                  Enter the 6-digit code sent to your presenter email (or click the link in that email) to choose a new PIN.
+                  Enter the 6-digit verification code sent to your presenter email to choose a new PIN.
                 </p>
               </div>
 
