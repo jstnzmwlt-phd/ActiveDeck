@@ -175,7 +175,12 @@ app.get('/api/proxy-image', fileLimiter, async (req, res) => {
 app.post('/api/verify-admin-pin', fileLimiter, async (req, res) => {
   try {
     const { email, pin } = req.body || {};
-    const configuredPin = process.env.ADMIN_PIN || "1286";
+    const configuredPin = process.env.ADMIN_PIN;
+
+    if (!configuredPin) {
+      console.error('ADMIN_PIN is not configured on the server.');
+      return res.status(503).json({ error: 'Admin PIN is not configured on the server.' });
+    }
     const trimmedEmail = String(email || '').trim().toLowerCase();
     const trimmedPin = String(pin || '').trim();
 
@@ -295,7 +300,7 @@ app.post('/api/request-pin-reset', pinResetLimiter, async (req, res) => {
     const challenge = `${expiresAt}.${codeSig}`;
 
     const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
-    const fromEmail = process.env.RESEND_FROM_EMAIL || 'ActiveDeck <support@active-deck.app>';
+    const fromEmail = process.env.RESEND_FROM_EMAIL || 'ActiveDeck <noreply@active-deck.app>';
     const replyToEmail = process.env.RESEND_REPLY_TO || 'justin.zumwalt@okstate.edu';
 
     const htmlBody = `<!DOCTYPE html>
