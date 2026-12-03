@@ -1259,6 +1259,7 @@ const MessageCard: React.FC<MessageCardProps> = ({
   // Determine if this is a "new" message (within last 10 seconds) to trigger pulsation
   const isPulsingNew = !msg.timestamp || (Date.now() - msg.timestamp.toMillis() < 10000);
   const hasUrl = useMemo(() => hasUrlInText(msg.text), [msg.text]);
+  const hasAttachment = Boolean(msg.fileUrl && !msg.isPushedSlide);
 
   const handleCardClick = () => {
     if (canModerate) {
@@ -1392,6 +1393,25 @@ const MessageCard: React.FC<MessageCardProps> = ({
                 )}>
                   <Link2 className="w-2.5 h-2.5" />
                   Link
+                </span>
+              )}
+              {hasAttachment && (
+                <span className={cn(
+                  "inline-flex items-center gap-0.5 font-black rounded-full uppercase tracking-wider shrink-0 text-[8px] px-1.5 py-0.5",
+                  hasUrl
+                    ? (isDark
+                        ? "bg-blue-500/25 text-blue-200 border border-blue-400/40"
+                        : "bg-white/90 text-blue-700 border border-blue-300")
+                    : isPresenter
+                      ? (isDark
+                          ? "bg-purple-500/25 text-purple-200 border border-purple-400/40"
+                          : "bg-white/90 text-purple-700 border border-purple-300")
+                      : (isDark
+                          ? "bg-slate-700/80 text-slate-200 border border-slate-500/50"
+                          : "bg-white/90 text-orange-700 border border-orange-300")
+                )}>
+                  <Paperclip className="w-2.5 h-2.5" />
+                  Attachment
                 </span>
               )}
               {canModerate && isUnread && (
@@ -5529,6 +5549,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
           ? focusedMessage.isPresenterPost
           : focusedMessage.userId === presentation?.presenterId;
         const focusedHasUrl = hasUrlInText(focusedMessage.text);
+        const focusedHasAttachment = Boolean(focusedMessage.fileUrl && !focusedMessage.isPushedSlide);
 
         return (
           <motion.div 
@@ -5599,6 +5620,19 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
                     <span className="inline-flex items-center gap-1 bg-white/90 text-blue-700 border border-blue-300 text-[9px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider">
                       <Link2 className="w-3 h-3" />
                       Link
+                    </span>
+                  )}
+                  {focusedHasAttachment && (
+                    <span className={cn(
+                      "inline-flex items-center gap-1 bg-white/90 border text-[9px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider",
+                      focusedHasUrl
+                        ? "text-blue-700 border-blue-300"
+                        : focusedIsPresenter
+                          ? "text-purple-700 border-purple-300"
+                          : "text-orange-700 border-orange-300"
+                    )}>
+                      <Paperclip className="w-3 h-3" />
+                      Attachment
                     </span>
                   )}
                 </h4>
