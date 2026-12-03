@@ -5,7 +5,7 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { Message, Presentation, Poll, WordCloud, OpenEndedQuestion, GlobalSettings } from '../types';
 import { useAuth } from './AuthProvider';
 import { useBridge } from '../contexts/BridgeContext';
-import { Send, HelpCircle, MessageSquare, MessageSquareOff, Trash2, ThumbsUp, Download, ToggleLeft, ToggleRight, BarChart2, CheckCircle2, XCircle, Cloud, Eye, EyeOff, Timer, Users, ChevronDown, ChevronUp, ChevronsLeft, ChevronsRight, Pin, Loader2, AlertCircle, Presentation as PresentationIcon, Paperclip, Maximize2, Minimize2, X, Square, Lock, Unlock, QrCode } from 'lucide-react';
+import { Send, HelpCircle, MessageSquare, MessageSquareOff, Trash2, ThumbsUp, Download, ToggleLeft, ToggleRight, BarChart2, CheckCircle2, XCircle, Cloud, Eye, EyeOff, Timer, Users, ChevronDown, ChevronUp, ChevronsLeft, ChevronsRight, Pin, Loader2, AlertCircle, Presentation as PresentationIcon, Paperclip, Maximize2, Minimize2, X, Square, Lock, Unlock, QrCode, Link2 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { QRCodeSVG } from 'qrcode.react';
@@ -17,33 +17,69 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-const renderTextWithLinks = (text: string) => {
-  if (!text) return null;
-  const combinedRegex = /(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi;
-  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/i;
-  const urlRegex = /^(https?:\/\/|www\.)/i;
+const COMMON_TLDS = 'com|org|edu|gov|net|io|app|ai|dev|info|mil|int|ly|gle|xyz|site|online';
+const EMAIL_PATTERN_STR = '[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}';
+const URL_PATTERN_STR = `(?:https?:\\/\\/(?:localhost(?::\\d+)?(?:\\/[^\\s]*)?|[^\\s.]+\\.[^\\s]+)|www\\.[^\\s.]+\\.[^\\s]+|(?<![a-zA-Z0-9@._%+-])(?:[a-zA-Z0-9-]+\\.)+(?:${COMMON_TLDS})(?:\\/[^\\s]*)?(?![a-zA-Z0-9-]|\\.[a-zA-Z0-9]))`;
+const COMBINED_LINK_REGEX = new RegExp(`(${EMAIL_PATTERN_STR}|${URL_PATTERN_STR})`, 'gi');
+const EXACT_EMAIL_REGEX = new RegExp(`^${EMAIL_PATTERN_STR}$`, 'i');
+const EXACT_URL_REGEX = new RegExp(`^${URL_PATTERN_STR}$`, 'i');
 
-  const parts = text.split(combinedRegex);
+const stripTrailingLinkPunctuation = (part: string): { cleanPart: string; trailingPunctuation: string } => {
+  let cleanPart = part;
+  let trailingPunctuation = '';
+  while (cleanPart.length > 0) {
+    const lastChar = cleanPart[cleanPart.length - 1];
+    const isUnbalancedClosingParen =
+      lastChar === ')' &&
+      (cleanPart.match(/\)/g)?.length || 0) > (cleanPart.match(/\(/g)?.length || 0);
+    const isUnbalancedClosingBracket =
+      lastChar === ']' &&
+      (cleanPart.match(/\]/g)?.length || 0) > (cleanPart.match(/\[/g)?.length || 0);
+    const isTrailingPunct =
+      /[.,;:!]/.test(lastChar) || isUnbalancedClosingParen || isUnbalancedClosingBracket;
+    if (!isTrailingPunct) break;
+    const candidate = cleanPart.slice(0, -1);
+    if (EXACT_EMAIL_REGEX.test(candidate) || EXACT_URL_REGEX.test(candidate)) {
+      cleanPart = candidate;
+      trailingPunctuation = lastChar + trailingPunctuation;
+    } else {
+      break;
+    }
+  }
+  return { cleanPart, trailingPunctuation };
+};
+
+const hasUrlInText = (text?: string): boolean => {
+  if (!text) return false;
+  const regex = new RegExp(COMBINED_LINK_REGEX.source, 'gi');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const { cleanPart } = stripTrailingLinkPunctuation(match[0]);
+    if (!EXACT_EMAIL_REGEX.test(cleanPart) && EXACT_URL_REGEX.test(cleanPart)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const renderTextWithLinks = (text: string, isDark: boolean = false) => {
+  if (!text) return null;
+  const linkClass = isDark
+    ? "text-sky-300 hover:text-sky-200 underline break-all font-bold"
+    : "text-blue-700 hover:text-blue-900 underline break-all font-bold";
+
+  const parts = text.split(COMBINED_LINK_REGEX);
   return parts.map((part, index) => {
     if (!part) return null;
 
-    let cleanPart = part;
-    let trailingPunctuation = '';
-    const matchTrailing = cleanPart.match(/^(.*?)([.,;:!)]+)$/);
-    if (matchTrailing) {
-      const candidate = matchTrailing[1];
-      if (emailRegex.test(candidate) || urlRegex.test(candidate)) {
-        cleanPart = candidate;
-        trailingPunctuation = matchTrailing[2];
-      }
-    }
+    const { cleanPart, trailingPunctuation } = stripTrailingLinkPunctuation(part);
 
-    if (emailRegex.test(cleanPart)) {
+    if (EXACT_EMAIL_REGEX.test(cleanPart)) {
       return (
         <React.Fragment key={index}>
           <a
             href={`mailto:${cleanPart}`}
-            className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline break-all font-bold"
+            className={linkClass}
             onClick={(e) => e.stopPropagation()}
           >
             {cleanPart}
@@ -53,7 +89,7 @@ const renderTextWithLinks = (text: string) => {
       );
     }
 
-    if (urlRegex.test(cleanPart) || cleanPart.match(/^(https?:\/\/[^\s]+|www\.[^\s]+)$/i)) {
+    if (EXACT_URL_REGEX.test(cleanPart)) {
       const href = cleanPart.startsWith('http://') || cleanPart.startsWith('https://')
         ? cleanPart
         : `https://${cleanPart}`;
@@ -63,7 +99,7 @@ const renderTextWithLinks = (text: string) => {
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline break-all font-bold"
+            className={linkClass}
             onClick={(e) => e.stopPropagation()}
           >
             {cleanPart}
@@ -79,30 +115,21 @@ const renderTextWithLinks = (text: string) => {
 
 const formatHtmlTextWithLinks = (text: string): string => {
   if (!text) return '';
-  const combinedRegex = /(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi;
-  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/i;
-  const urlRegex = /^(https?:\/\/|www\.)/i;
+  return text.replace(COMBINED_LINK_REGEX, (match) => {
+    const { cleanPart, trailingPunctuation } = stripTrailingLinkPunctuation(match);
 
-  return text.replace(combinedRegex, (match) => {
-    let cleanMatch = match;
-    let trailingPunctuation = '';
-    const matchTrailing = cleanMatch.match(/^(.*?)([.,;:!)]+)$/);
-    if (matchTrailing) {
-      const candidate = matchTrailing[1];
-      if (emailRegex.test(candidate) || urlRegex.test(candidate)) {
-        cleanMatch = candidate;
-        trailingPunctuation = matchTrailing[2];
-      }
+    if (EXACT_EMAIL_REGEX.test(cleanPart)) {
+      return `<a href="mailto:${cleanPart}" style="color: #2563eb; text-decoration: underline; word-break: break-all;">${cleanPart}</a>${trailingPunctuation}`;
     }
 
-    if (emailRegex.test(cleanMatch)) {
-      return `<a href="mailto:${cleanMatch}" style="color: #2563eb; text-decoration: underline; word-break: break-all;">${cleanMatch}</a>${trailingPunctuation}`;
+    if (EXACT_URL_REGEX.test(cleanPart)) {
+      const href = cleanPart.startsWith('http://') || cleanPart.startsWith('https://')
+        ? cleanPart
+        : `https://${cleanPart}`;
+      return `<a href="${href}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; text-decoration: underline; word-break: break-all;">${cleanPart}</a>${trailingPunctuation}`;
     }
 
-    const href = cleanMatch.startsWith('http://') || cleanMatch.startsWith('https://') 
-      ? cleanMatch 
-      : `https://${cleanMatch}`;
-    return `<a href="${href}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; text-decoration: underline; word-break: break-all;">${cleanMatch}</a>${trailingPunctuation}`;
+    return match;
   });
 };
 
@@ -1231,6 +1258,7 @@ const MessageCard: React.FC<MessageCardProps> = ({
 
   // Determine if this is a "new" message (within last 10 seconds) to trigger pulsation
   const isPulsingNew = !msg.timestamp || (Date.now() - msg.timestamp.toMillis() < 10000);
+  const hasUrl = useMemo(() => hasUrlInText(msg.text), [msg.text]);
 
   const handleCardClick = () => {
     if (canModerate) {
@@ -1240,39 +1268,62 @@ const MessageCard: React.FC<MessageCardProps> = ({
 
   return (
     <motion.div 
-      initial={isPulsingNew ? { scale: 1, borderColor: isPresenter ? "rgb(99, 102, 241)" : (isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)") } : false}
+      initial={isPulsingNew ? {
+        scale: 1,
+        borderColor: hasUrl
+          ? "rgb(59, 130, 246)"
+          : isPresenter
+            ? "rgb(168, 85, 247)"
+            : (isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)")
+      } : false}
       animate={isPulsingNew ? { 
         scale: [1, 1.04, 1, 1.04, 1],
-        borderColor: isPresenter 
+        borderColor: hasUrl
           ? [
-              "rgb(99, 102, 241)", 
-              "rgb(79, 70, 229)", 
-              "rgb(99, 102, 241)", 
-              "rgb(79, 70, 229)", 
-              "rgb(99, 102, 241)"
+              "rgb(59, 130, 246)", 
+              "rgb(37, 99, 235)", 
+              "rgb(59, 130, 246)", 
+              "rgb(37, 99, 235)", 
+              "rgb(59, 130, 246)"
             ]
-          : [
-              isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)", 
-              "rgb(255, 62, 0)", 
-              isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)", 
-              "rgb(255, 62, 0)", 
-              isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)"
-            ],
-        boxShadow: isPresenter
+          : isPresenter 
+            ? [
+                "rgb(168, 85, 247)", 
+                "rgb(147, 51, 234)", 
+                "rgb(168, 85, 247)", 
+                "rgb(147, 51, 234)", 
+                "rgb(168, 85, 247)"
+              ]
+            : [
+                isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)", 
+                "rgb(255, 62, 0)", 
+                isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)", 
+                "rgb(255, 62, 0)", 
+                isDark ? "rgb(71, 85, 105)" : "rgb(254, 215, 170)"
+              ],
+        boxShadow: hasUrl
           ? [
               "0 4px 6px -1px rgb(0 0 0 / 0.1)",
-              "0 0 15px rgba(79, 70, 229, 0.4)",
+              "0 0 15px rgba(37, 99, 235, 0.45)",
               "0 4px 6px -1px rgb(0 0 0 / 0.1)",
-              "0 0 15px rgba(79, 70, 229, 0.4)",
+              "0 0 15px rgba(37, 99, 235, 0.45)",
               "0 4px 6px -1px rgb(0 0 0 / 0.1)"
             ]
-          : [
-              "0 4px 6px -1px rgb(0 0 0 / 0.1)",
-              "0 0 15px rgba(255, 62, 0, 0.4)",
-              "0 4px 6px -1px rgb(0 0 0 / 0.1)",
-              "0 0 15px rgba(255, 62, 0, 0.4)",
-              "0 4px 6px -1px rgb(0 0 0 / 0.1)"
-            ]
+          : isPresenter
+            ? [
+                "0 4px 6px -1px rgb(0 0 0 / 0.1)",
+                "0 0 15px rgba(147, 51, 234, 0.45)",
+                "0 4px 6px -1px rgb(0 0 0 / 0.1)",
+                "0 0 15px rgba(147, 51, 234, 0.45)",
+                "0 4px 6px -1px rgb(0 0 0 / 0.1)"
+              ]
+            : [
+                "0 4px 6px -1px rgb(0 0 0 / 0.1)",
+                "0 0 15px rgba(255, 62, 0, 0.4)",
+                "0 4px 6px -1px rgb(0 0 0 / 0.1)",
+                "0 0 15px rgba(255, 62, 0, 0.4)",
+                "0 4px 6px -1px rgb(0 0 0 / 0.1)"
+              ]
       } : false}
       transition={{ duration: 2, ease: "easeInOut" }}
       onClick={handleCardClick}
@@ -1280,13 +1331,17 @@ const MessageCard: React.FC<MessageCardProps> = ({
       className={cn(
         "transition-all relative duration-300",
         canModerate && "cursor-pointer select-none",
-        isPresenter
+        hasUrl
           ? (isDark
-              ? "p-3 rounded-xl border-2 border-indigo-500/70 bg-indigo-950/40 shadow-md hover:border-indigo-400"
-              : "p-3 rounded-xl border-2 border-indigo-500 bg-indigo-50 shadow-md hover:border-indigo-600 hover:shadow-lg")
-          : (isDark
-              ? "p-3 rounded-xl border border-slate-700/80 bg-slate-800/80 shadow-md hover:border-osu-orange/50"
-              : "p-3 rounded-xl border border-orange-200 bg-orange-50 shadow-md hover:border-orange-400 hover:shadow-lg"),
+              ? "p-3 rounded-xl border-2 border-blue-500/80 bg-blue-950/55 shadow-md hover:border-blue-400"
+              : "p-3 rounded-xl border-2 border-blue-500 bg-blue-100/75 shadow-md hover:border-blue-600 hover:shadow-lg")
+          : isPresenter
+            ? (isDark
+                ? "p-3 rounded-xl border-2 border-purple-500/75 bg-purple-950/50 shadow-md hover:border-purple-400"
+                : "p-3 rounded-xl border-2 border-purple-500 bg-purple-100/75 shadow-md hover:border-purple-600 hover:shadow-lg")
+            : (isDark
+                ? "p-3 rounded-xl border border-slate-700/80 bg-slate-800/80 shadow-md hover:border-osu-orange/50"
+                : "p-3 rounded-xl border border-orange-200 bg-orange-50 shadow-md hover:border-orange-400 hover:shadow-lg"),
         isCollapsed && "py-2"
       )}
     >
@@ -1301,9 +1356,11 @@ const MessageCard: React.FC<MessageCardProps> = ({
             }}
             className={cn(
               "p-1 -ml-1 rounded transition-colors text-slate-400 focus:outline-none",
-              isPresenter 
-                ? (isDark ? "hover:bg-indigo-900/50 hover:text-indigo-300" : "hover:bg-indigo-100 hover:text-indigo-600") 
-                : (isDark ? "hover:bg-slate-700 hover:text-osu-orange" : "hover:bg-orange-100 hover:text-osu-orange")
+              hasUrl
+                ? (isDark ? "hover:bg-blue-900/50 hover:text-blue-300" : "hover:bg-blue-200/70 hover:text-blue-700")
+                : isPresenter 
+                  ? (isDark ? "hover:bg-purple-900/50 hover:text-purple-300" : "hover:bg-purple-200/70 hover:text-purple-700") 
+                  : (isDark ? "hover:bg-slate-700 hover:text-osu-orange" : "hover:bg-orange-100 hover:text-osu-orange")
             )}
           >
             {isCollapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
@@ -1311,12 +1368,30 @@ const MessageCard: React.FC<MessageCardProps> = ({
           <div className="flex flex-col min-w-0 flex-1">
             <span className={cn(
               "text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 flex-wrap transition-all duration-300",
-              isPresenter ? (isDark ? "text-indigo-300" : "text-indigo-700") : (isDark ? "text-slate-400" : "text-slate-500")
+              hasUrl
+                ? (isDark ? "text-blue-300" : "text-blue-700")
+                : isPresenter
+                  ? (isDark ? "text-purple-300" : "text-purple-700")
+                  : (isDark ? "text-slate-400" : "text-slate-500")
             )}>
               <span className="truncate max-w-[120px]">{msg.userName}</span>
               {isPresenter && (
-                <span className="inline-flex items-center gap-0.5 bg-indigo-600 text-white font-black rounded-full uppercase tracking-wider shrink-0 text-[8px] px-1.5 py-0.5">
+                <span className={cn(
+                  "inline-flex items-center gap-0.5 text-white font-black rounded-full uppercase tracking-wider shrink-0 text-[8px] px-1.5 py-0.5",
+                  hasUrl ? "bg-blue-600" : "bg-purple-600"
+                )}>
                   Presenter
+                </span>
+              )}
+              {hasUrl && (
+                <span className={cn(
+                  "inline-flex items-center gap-0.5 font-black rounded-full uppercase tracking-wider shrink-0 text-[8px] px-1.5 py-0.5",
+                  isDark
+                    ? "bg-blue-500/25 text-blue-200 border border-blue-400/40"
+                    : "bg-white/90 text-blue-700 border border-blue-300"
+                )}>
+                  <Link2 className="w-2.5 h-2.5" />
+                  Link
                 </span>
               )}
               {canModerate && isUnread && (
@@ -1375,15 +1450,17 @@ const MessageCard: React.FC<MessageCardProps> = ({
             <div className="flex items-start justify-between gap-3 w-full text-slate-800 text-sm mb-2">
               {msg.text && (
                 <span className="font-bold text-left flex-1 min-w-0 break-words leading-relaxed">
-                  {renderTextWithLinks(msg.text)}
+                  {renderTextWithLinks(msg.text, isDark)}
                 </span>
               )}
               {(msg.slide !== undefined && msg.slide !== null) && (
                 <span className={cn(
                   "inline-flex items-center shrink-0 px-2.5 py-0.5 rounded-full text-[9px] font-black text-white border border-white/20 uppercase tracking-widest transition-all duration-300 shadow-sm",
-                  isPresenter 
-                    ? "bg-indigo-600 shadow-[0_2px_4px_rgba(79,70,229,0.2)]"
-                    : "bg-osu-orange shadow-[0_2px_4px_rgba(255,62,0,0.2)]"
+                  hasUrl
+                    ? "bg-blue-600 shadow-[0_2px_4px_rgba(37,99,235,0.25)]"
+                    : isPresenter 
+                      ? "bg-purple-600 shadow-[0_2px_4px_rgba(147,51,234,0.25)]"
+                      : "bg-osu-orange shadow-[0_2px_4px_rgba(255,62,0,0.2)]"
                 )}>
                   Slide {msg.slide}
                 </span>
@@ -1394,16 +1471,18 @@ const MessageCard: React.FC<MessageCardProps> = ({
             <div className={cn("leading-relaxed transition-all duration-300 text-sm mb-2", isDark ? "text-slate-100" : "text-slate-800")}>
               {msg.text && (
                 <span className="font-bold">
-                  {renderTextWithLinks(msg.text)}
+                  {renderTextWithLinks(msg.text, isDark)}
                 </span>
               )}
               {(msg.slide !== undefined && msg.slide !== null) && (
                 <span className={cn(
                   "inline-flex items-center ml-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold text-white border uppercase tracking-wider transition-all duration-300",
                   isDark ? "border-white/20" : "border-2 border-white",
-                  isPresenter 
-                    ? "bg-indigo-600 shadow-[0_2px_4px_rgba(79,70,229,0.3)]"
-                    : "bg-[#ff3e00] shadow-[0_2px_4px_rgba(255,62,0,0.3)]"
+                  hasUrl
+                    ? "bg-blue-600 shadow-[0_2px_4px_rgba(37,99,235,0.3)]"
+                    : isPresenter 
+                      ? "bg-purple-600 shadow-[0_2px_4px_rgba(147,51,234,0.3)]"
+                      : "bg-[#ff3e00] shadow-[0_2px_4px_rgba(255,62,0,0.3)]"
                 )}>
                   Slide {msg.slide}
                 </span>
@@ -1439,13 +1518,16 @@ const MessageCard: React.FC<MessageCardProps> = ({
               </div>
             ) : (
               <div className={cn(
-                "mt-2.5 p-3 rounded-xl border flex items-center justify-between gap-3 shadow-sm hover:border-indigo-400 hover:shadow-md transition-all group/doc",
+                "mt-2.5 p-3 rounded-xl border flex items-center justify-between gap-3 shadow-sm hover:shadow-md transition-all group/doc",
+                hasUrl ? "hover:border-blue-400" : "hover:border-purple-400",
                 isDark ? "bg-slate-900/90 border-slate-700" : "bg-white/95 border-slate-200/80"
               )}>
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className={cn(
                     "p-2 rounded-lg transition-colors flex items-center justify-center shrink-0",
-                    isDark ? "bg-indigo-950 text-indigo-400 group-hover/doc:bg-indigo-900" : "bg-indigo-50 text-indigo-600 group-hover/doc:bg-indigo-100 group-hover/doc:text-indigo-700"
+                    hasUrl
+                      ? (isDark ? "bg-blue-950 text-blue-400 group-hover/doc:bg-blue-900" : "bg-blue-50 text-blue-600 group-hover/doc:bg-blue-100 group-hover/doc:text-blue-700")
+                      : (isDark ? "bg-purple-950 text-purple-400 group-hover/doc:bg-purple-900" : "bg-purple-50 text-purple-600 group-hover/doc:bg-purple-100 group-hover/doc:text-purple-700")
                   )}>
                     <Download className="w-4 h-4" />
                   </div>
@@ -1465,7 +1547,10 @@ const MessageCard: React.FC<MessageCardProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   download={msg.fileName || "download"}
-                  className="shrink-0 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.97] text-white rounded-lg transition-all shadow-sm flex items-center justify-center gap-1 text-[10px] font-extrabold uppercase tracking-wide select-none"
+                  className={cn(
+                    "shrink-0 px-2.5 py-1.5 active:scale-[0.97] text-white rounded-lg transition-all shadow-sm flex items-center justify-center gap-1 text-[10px] font-extrabold uppercase tracking-wide select-none",
+                    hasUrl ? "bg-blue-600 hover:bg-blue-700" : "bg-purple-600 hover:bg-purple-700"
+                  )}
                   title="Download Document"
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -4760,11 +4845,11 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
         {pinnedMessages.length > 0 && !presentation?.hideComments && (
           <div className={cn(
             "border-b p-2.5 space-y-2 shrink-0 z-20 shadow-sm relative max-h-[350px] overflow-y-auto",
-            isDarkChat ? "bg-slate-900/95 border-slate-800" : "bg-blue-100/80 border-blue-200"
+            isDarkChat ? "bg-slate-900/95 border-slate-800" : "bg-slate-100/90 border-slate-200"
           )}>
             <div className="flex items-center gap-1.5 px-1 mb-1">
-              <Pin className={cn("w-3 h-3 fill-current rotate-45", isDarkChat ? "text-blue-400" : "text-blue-600")} />
-              <span className={cn("text-[9px] font-black uppercase tracking-wider", isDarkChat ? "text-blue-300" : "text-blue-800")}>Pinned Messages</span>
+              <Pin className={cn("w-3 h-3 fill-current rotate-45", isDarkChat ? "text-amber-400" : "text-amber-600")} />
+              <span className={cn("text-[9px] font-black uppercase tracking-wider", isDarkChat ? "text-slate-300" : "text-slate-600")}>Pinned Messages</span>
             </div>
             {pinnedMessages.map((msg) => (
               <MessageCard
@@ -5314,12 +5399,12 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
               className={`shrink-0 p-1.5 rounded-md border border-slate-300 transition-colors flex items-center justify-center ${
                 isUploadingFile 
                   ? "bg-slate-50 cursor-not-allowed" 
-                  : "bg-white hover:bg-slate-50 text-slate-600 hover:text-indigo-600"
+                  : "bg-white hover:bg-slate-50 text-slate-600 hover:text-purple-600"
               }`}
               title="Upload Document"
             >
               {isUploadingFile ? (
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
               ) : (
                 <Paperclip className="w-4 h-4" />
               )}
@@ -5439,155 +5524,197 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ isChatOnly = false, pr
       )}
 
       {/* Spotlight Floating Draggable Panel */}
-      {focusedMessage !== null && canModerate && (
-        <motion.div 
-          initial={{ scale: 0.9, opacity: 0, x: "-50%", y: "-50%" }} 
-          animate={{ scale: 1, opacity: 1, x: "-50%", y: "-50%" }} 
-          transition={{ type: "spring", duration: 0.4 }} 
-          style={{
-            left: `calc(50% + ${dragPosition.x}px)`,
-            top: `calc(50% + ${dragPosition.y}px)`,
-          }}
-          className={cn(
-            "fixed z-[9999] bg-white/95 backdrop-blur-xl rounded-3xl shadow-2xl border-4 overflow-hidden text-slate-800 max-w-xl w-[90vw] md:w-full flex flex-col p-6 select-none",
-            (focusedMessage.isPresenterPost !== undefined ? focusedMessage.isPresenterPost : focusedMessage.userId === presentation?.presenterId) ? "border-indigo-600/90 shadow-indigo-500/15" : "border-orange-500/90 shadow-orange-500/15"
-          )}
-        >
-          {/* Drag Handle Top Bar */}
-          <div 
-            onMouseDown={handleDragMouseDown}
-            onTouchStart={handleDragTouchStart}
-            className={cn(
-              "w-full pt-1 pb-4 flex flex-col items-center justify-center cursor-grab border-b border-slate-100 active:cursor-grabbing shrink-0",
-              isDragging && "cursor-grabbing"
-            )}
-            title="Drag to reposition spotlight window"
-          >
-            <div className="w-12 h-1.5 bg-slate-300 hover:bg-slate-400 transition-colors rounded-full mb-1.5" />
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-              Floating Spotlight (Drag)
-            </span>
-          </div>
+      {focusedMessage !== null && canModerate && (() => {
+        const focusedIsPresenter = focusedMessage.isPresenterPost !== undefined
+          ? focusedMessage.isPresenterPost
+          : focusedMessage.userId === presentation?.presenterId;
+        const focusedHasUrl = hasUrlInText(focusedMessage.text);
 
-          {/* Close Button */}
-          <button 
-            onClick={() => {
-              if (focusedMessage) {
-                setCollapsedMessageIds(prev => ({ ...prev, [focusedMessage.id]: true }));
-              }
-              setFocusedMessage(null);
+        return (
+          <motion.div 
+            initial={{ scale: 0.9, opacity: 0, x: "-50%", y: "-50%" }} 
+            animate={{ scale: 1, opacity: 1, x: "-50%", y: "-50%" }} 
+            transition={{ type: "spring", duration: 0.4 }} 
+            style={{
+              left: `calc(50% + ${dragPosition.x}px)`,
+              top: `calc(50% + ${dragPosition.y}px)`,
             }}
-            className="absolute top-4 right-4 p-2 bg-red-500 hover:bg-red-600 text-white hover:rotate-90 rounded-full transition-all duration-200 shadow-md focus:outline-none z-10 active:scale-95"
-            title="Close Spotlight"
+            className={cn(
+              "fixed z-[9999] backdrop-blur-xl rounded-3xl shadow-2xl border-4 overflow-hidden text-slate-800 max-w-xl w-[90vw] md:w-full flex flex-col p-6 select-none",
+              focusedHasUrl
+                ? "bg-blue-50/95 border-blue-600/90 shadow-blue-500/15"
+                : focusedIsPresenter
+                  ? "bg-purple-50/95 border-purple-600/90 shadow-purple-500/15"
+                  : "bg-white/95 border-orange-500/90 shadow-orange-500/15"
+            )}
           >
-            <X className="w-6 h-6 stroke-[3]" />
-          </button>
-
-          {/* Scrollable Content Wrapper */}
-          <div className="pt-6 overflow-y-auto max-h-[60vh]">
-            {/* Streamlined Sender Metadata Subtitle */}
-            <div className="flex flex-col items-center gap-1 mb-4 pb-3 border-b border-slate-100/80 text-center">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                Message Sender
+            {/* Drag Handle Top Bar */}
+            <div 
+              onMouseDown={handleDragMouseDown}
+              onTouchStart={handleDragTouchStart}
+              className={cn(
+                "w-full pt-1 pb-4 flex flex-col items-center justify-center cursor-grab border-b border-slate-200/70 active:cursor-grabbing shrink-0",
+                isDragging && "cursor-grabbing"
+              )}
+              title="Drag to reposition spotlight window"
+            >
+              <div className="w-12 h-1.5 bg-slate-300 hover:bg-slate-400 transition-colors rounded-full mb-1.5" />
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                Floating Spotlight (Drag)
               </span>
-              <h4 className="text-lg md:text-xl font-black text-slate-900 uppercase tracking-tight flex items-center justify-center gap-2">
-                {focusedMessage.userName || "Guest Participant"}
-                {(focusedMessage.isPresenterPost !== undefined ? focusedMessage.isPresenterPost : focusedMessage.userId === presentation?.presenterId) && (
-                  <span className="bg-indigo-600 text-white text-[9px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider">
-                    Presenter
+            </div>
+
+            {/* Close Button */}
+            <button 
+              onClick={() => {
+                if (focusedMessage) {
+                  setCollapsedMessageIds(prev => ({ ...prev, [focusedMessage.id]: true }));
+                }
+                setFocusedMessage(null);
+              }}
+              className="absolute top-4 right-4 p-2 bg-red-500 hover:bg-red-600 text-white hover:rotate-90 rounded-full transition-all duration-200 shadow-md focus:outline-none z-10 active:scale-95"
+              title="Close Spotlight"
+            >
+              <X className="w-6 h-6 stroke-[3]" />
+            </button>
+
+            {/* Scrollable Content Wrapper */}
+            <div className="pt-6 overflow-y-auto max-h-[60vh]">
+              {/* Streamlined Sender Metadata Subtitle */}
+              <div className="flex flex-col items-center gap-1 mb-4 pb-3 border-b border-slate-200/70 text-center">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Message Sender
+                </span>
+                <h4 className="text-lg md:text-xl font-black text-slate-900 uppercase tracking-tight flex items-center justify-center gap-2 flex-wrap">
+                  {focusedMessage.userName || "Guest Participant"}
+                  {focusedIsPresenter && (
+                    <span className={cn(
+                      "text-white text-[9px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider",
+                      focusedHasUrl ? "bg-blue-600" : "bg-purple-600"
+                    )}>
+                      Presenter
+                    </span>
+                  )}
+                  {focusedHasUrl && (
+                    <span className="inline-flex items-center gap-1 bg-white/90 text-blue-700 border border-blue-300 text-[9px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider">
+                      <Link2 className="w-3 h-3" />
+                      Link
+                    </span>
+                  )}
+                </h4>
+              </div>
+
+              {/* Message Body */}
+              {focusedMessage.text && (
+                <div className={cn(
+                  "text-xl md:text-2xl font-black leading-relaxed text-left px-1 my-5 md:my-7 break-words select-text",
+                  focusedHasUrl
+                    ? "text-blue-950"
+                    : focusedIsPresenter
+                      ? "text-purple-950"
+                      : "text-osu-orange"
+                )}>
+                  {renderTextWithLinks(focusedMessage.text, false)}
+                </div>
+              )}
+
+              {/* File Upload / Shared Document inside Spotlight */}
+              {focusedMessage.fileUrl && (
+                focusedMessage.isPushedSlide ? (
+                  <div 
+                    onClick={() => {
+                      setLightboxImageUrl(focusedMessage.fileUrl!);
+                      setLightboxTitle(focusedMessage.text || "Pushed Slide");
+                      setLightboxOpen(true);
+                    }}
+                    className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 shadow-md hover:shadow-lg hover:border-osu-orange/50 transition-all cursor-pointer relative group/spotimg max-w-xl mx-auto w-full aspect-video flex flex-col justify-between"
+                  >
+                    <div className="flex-1 w-full p-3.5 relative flex items-center justify-center bg-slate-950 overflow-hidden">
+                      <img 
+                        src={focusedMessage.fileUrl} 
+                        alt="Pushed Slide" 
+                        className="max-w-full max-h-full object-contain opacity-90 group-hover/spotimg:opacity-100 transition-opacity duration-200" 
+                      />
+                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/spotimg:opacity-100 transition-opacity duration-200 flex items-center justify-center">
+                        <span className="px-3 py-1.5 bg-slate-900/90 text-white text-[10px] font-black uppercase tracking-wider rounded-lg border border-white/10 shadow-lg select-none">
+                          Click to Inspect / Zoom
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-slate-900 border-t border-white/5 flex items-center justify-between text-white select-none shrink-0 text-left">
+                      <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Pushed Slide Preview</span>
+                      <span className="text-xs text-osu-orange font-bold uppercase tracking-wider group-hover/spotimg:underline">Zoom In</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className={cn(
+                    "p-4 rounded-2xl border-2 flex items-center justify-between gap-4 max-w-md mx-auto my-4 transition-all shadow-sm",
+                    focusedHasUrl
+                      ? "bg-blue-50/70 border-blue-200/80"
+                      : "bg-purple-50/70 border-purple-200/80"
+                  )}>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={cn(
+                        "p-2.5 rounded-xl flex items-center justify-center shrink-0",
+                        focusedHasUrl ? "bg-blue-100 text-blue-700" : "bg-purple-100 text-purple-700"
+                      )}>
+                        <Download className="w-5 h-5 animate-pulse" />
+                      </div>
+                      <div className="min-w-0 flex flex-col items-start text-left">
+                        <span className="font-extrabold text-slate-800 truncate block text-sm max-w-[200px]" title={focusedMessage.fileName}>
+                          {focusedMessage.fileName || "Shared Document"}
+                        </span>
+                        {focusedMessage.fileSize !== undefined && focusedMessage.fileSize !== null && (
+                          <span className="text-[10px] text-slate-500 font-bold mt-0.5 block">
+                            {formatFileSize(focusedMessage.fileSize)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <a
+                      href={focusedMessage.fileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download={focusedMessage.fileName || "download"}
+                      className={cn(
+                        "shrink-0 px-4 py-2 active:scale-[0.97] text-white rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-wide select-none",
+                        focusedHasUrl ? "bg-blue-600 hover:bg-blue-700" : "bg-purple-600 hover:bg-purple-700"
+                      )}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download</span>
+                    </a>
+                  </div>
+                )
+              )}
+
+              {/* Metadata Footer */}
+              <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-200/70 pt-6 mt-6">
+                {(focusedMessage.slide !== undefined && focusedMessage.slide !== null) && (
+                  <span className={cn(
+                    "inline-flex items-center gap-1 px-5 py-2.5 rounded-xl text-sm font-black text-white uppercase tracking-widest shadow-lg border border-white/10 transition-all hover:scale-[1.02]",
+                    focusedHasUrl
+                      ? "bg-blue-600 shadow-blue-600/15"
+                      : focusedIsPresenter
+                        ? "bg-purple-600 shadow-purple-600/15"
+                        : "bg-osu-orange shadow-orange-600/15"
+                  )}>
+                    Slide {focusedMessage.slide}
                   </span>
                 )}
-              </h4>
-            </div>
-
-            {/* Message Body */}
-            {focusedMessage.text && (
-              <div className="text-xl md:text-2xl font-black text-osu-orange leading-relaxed text-left px-1 my-5 md:my-7 break-words select-text">
-                {renderTextWithLinks(focusedMessage.text)}
-              </div>
-            )}
-
-            {/* File Upload / Shared Document inside Spotlight */}
-            {focusedMessage.fileUrl && (
-              focusedMessage.isPushedSlide ? (
-                <div 
-                  onClick={() => {
-                    setLightboxImageUrl(focusedMessage.fileUrl!);
-                    setLightboxTitle(focusedMessage.text || "Pushed Slide");
-                    setLightboxOpen(true);
-                  }}
-                  className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 shadow-md hover:shadow-lg hover:border-osu-orange/50 transition-all cursor-pointer relative group/spotimg max-w-xl mx-auto w-full aspect-video flex flex-col justify-between"
-                >
-                  <div className="flex-1 w-full p-3.5 relative flex items-center justify-center bg-slate-950 overflow-hidden">
-                    <img 
-                      src={focusedMessage.fileUrl} 
-                      alt="Pushed Slide" 
-                      className="max-w-full max-h-full object-contain opacity-90 group-hover/spotimg:opacity-100 transition-opacity duration-200" 
-                    />
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/spotimg:opacity-100 transition-opacity duration-200 flex items-center justify-center">
-                      <span className="px-3 py-1.5 bg-slate-900/90 text-white text-[10px] font-black uppercase tracking-wider rounded-lg border border-white/10 shadow-lg select-none">
-                        Click to Inspect / Zoom
-                      </span>
-                    </div>
-                  </div>
-                  <div className="p-2.5 bg-slate-900 border-t border-white/5 flex items-center justify-between text-white select-none shrink-0 text-left">
-                    <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Pushed Slide Preview</span>
-                    <span className="text-xs text-osu-orange font-bold uppercase tracking-wider group-hover/spotimg:underline">Zoom In</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 rounded-2xl bg-indigo-50/40 border-2 border-indigo-100/70 flex items-center justify-between gap-4 max-w-md mx-auto my-4 transition-all shadow-sm">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl flex items-center justify-center shrink-0">
-                      <Download className="w-5 h-5 animate-pulse" />
-                    </div>
-                    <div className="min-w-0 flex flex-col items-start text-left">
-                      <span className="font-extrabold text-slate-800 truncate block text-sm max-w-[200px]" title={focusedMessage.fileName}>
-                        {focusedMessage.fileName || "Shared Document"}
-                      </span>
-                      {focusedMessage.fileSize !== undefined && focusedMessage.fileSize !== null && (
-                        <span className="text-[10px] text-slate-500 font-bold mt-0.5 block">
-                          {formatFileSize(focusedMessage.fileSize)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <a
-                    href={focusedMessage.fileUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download={focusedMessage.fileName || "download"}
-                    className="shrink-0 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.97] text-white rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-wide select-none"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Download</span>
-                  </a>
-                </div>
-              )
-            )}
-
-            {/* Metadata Footer */}
-            <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-100 pt-6 mt-6">
-              {(focusedMessage.slide !== undefined && focusedMessage.slide !== null) && (
-                <span className={cn(
-                  "inline-flex items-center gap-1 px-5 py-2.5 rounded-xl text-sm font-black text-white uppercase tracking-widest shadow-lg border border-white/10 transition-all hover:scale-[1.02]",
-                  (focusedMessage.isPresenterPost !== undefined ? focusedMessage.isPresenterPost : focusedMessage.userId === presentation?.presenterId) ? "bg-indigo-600 shadow-indigo-600/15" : "bg-osu-orange shadow-orange-600/15"
-                )}>
-                  Slide {focusedMessage.slide}
+                <span className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-sm font-black bg-amber-400 text-slate-950 shadow-lg border border-amber-300/20 transition-all hover:scale-[1.02]">
+                  <ThumbsUp className="w-4 h-4 fill-current" />
+                  {focusedMessage.likes || 0} Likes
                 </span>
-              )}
-              <span className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-sm font-black bg-amber-400 text-slate-950 shadow-lg border border-amber-300/20 transition-all hover:scale-[1.02]">
-                <ThumbsUp className="w-4 h-4 fill-current" />
-                {focusedMessage.likes || 0} Likes
-              </span>
-              <span className="inline-flex items-center gap-1 px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-500 border border-slate-200/50">
-                {focusedMessage.timestamp?.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </span>
+                <span className="inline-flex items-center gap-1 px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-500 border border-slate-200/50">
+                  {focusedMessage.timestamp?.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </div>
             </div>
-          </div>
-        </motion.div>
-      )}
+          </motion.div>
+        );
+      })()}
       {/* Pushed Slide Lightbox Modal */}
       <ImageLightboxModal
         isOpen={lightboxOpen}
