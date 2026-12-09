@@ -14,7 +14,37 @@ const __dirname = path.dirname(__filename);
 const app = express();
 
 // Use Helmet to secure HTTP headers (e.g. disabling X-Powered-By) and disable frameguard to allow PowerPoint embedding
-app.use(helmet({ contentSecurityPolicy: false, frameguard: false }));
+app.use(
+  helmet({
+    // frameguard stays off so PowerPoint embedding keeps working; frame-ancestors is
+    // therefore left open ("*") in the CSP below rather than restricted.
+    // Helmet also continues to supply X-Content-Type-Options: nosniff and
+    // Referrer-Policy: no-referrer, so those are not duplicated here.
+    frameguard: false,
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+        imgSrc: ["'self'", "data:", "blob:", "https:"],
+        mediaSrc: ["'self'", "blob:", "data:"],
+        connectSrc: ["'self'", "https:", "wss:"],
+        workerSrc: ["'self'", "blob:"],
+        frameAncestors: ["*"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+      },
+    },
+  })
+);
+
+// Helmet does not emit Permissions-Policy; set it explicitly.
+app.use((_req, res, next) => {
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
 
 app.use(express.json());
 
