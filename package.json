@@ -11,7 +11,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@tailwindcss/vite": "^4.3.0",
+    "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^6.0.2",
     "clsx": "^2.1.1",
     "docx": "^9.7.1",
